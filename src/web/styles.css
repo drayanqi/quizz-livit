@@ -466,6 +466,15 @@ button.danger {
   outline: 3px solid var(--magenta);
 }
 
+/* CC BY 4.0 attribution for the DiceBear Fun Emoji avatars (public/avatars/CREDITS.md). */
+.credit {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  opacity: 0.7;
+  margin: 0;
+  text-align: center;
+}
+
 /* Roster row (DESIGN.md): avatar chip + name + state badge. */
 .roster {
   list-style: none;

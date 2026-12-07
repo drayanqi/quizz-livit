@@ -24,6 +24,8 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "@dicebear/core": "^9.4.3",
+    "@dicebear/fun-emoji": "^9.4.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.11",
     "@types/qrcode": "^1.5.6",

@@ -41,10 +41,12 @@ export interface ErrorEnvelope {
 }
 
 /**
- * E02 — exactly 12 locally authored cartoonish avatars (license-clean by
- * construction), served from the SPA bundle at /avatars/a01.svg..a12.svg.
+ * E02 — 24 avatars from DiceBear's "Fun Emoji" set by Davis Uche (CC BY 4.0),
+ * pre-rendered into the bundle at /avatars/a01.svg..a24.svg by
+ * scripts/generate-avatars.ts (Hugo's pick, 2026-12-07 — attribution in
+ * public/avatars/CREDITS.md and the /host footer).
  */
-export const AVATAR_COUNT = 12;
+export const AVATAR_COUNT = 24;
 
 /** `/avatars/a01.svg` — the bundle path of avatar `id` (1..AVATAR_COUNT). */
 export const avatarUrl = (id: number): string => `/avatars/a${String(id).padStart(2, '0')}.svg`;
