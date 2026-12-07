@@ -59,3 +59,4 @@ Verify: On /admin a wrong password shows an inline error and keeps the gate; the
 
 - Decision: 2026-12-07 — Login by POST + HttpOnly session cookie; native basic auth cannot render the inline error (E01-REQ-02). Throttle: max 10 attempts per minute (Hugo).
 - Decision: 2026-12-07 — The password value is generated once and lives only in the Compose environment, never in the tree.
+- Status: 2026-12-07 — built by bmad-build-auto, merged via commit 34c79f8.
