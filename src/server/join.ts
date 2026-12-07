@@ -250,10 +250,11 @@ export async function joinRoutes(
       });
     }
     // A refresh mid-game must seat the phone back into the live view
-    // (E03-REQ-24): only a finished game has nothing to restore — the host
-    // is about to create the next one.
+    // (E03-REQ-24); a refresh after the podium still needs the seat — the
+    // end screen shows the player's name and avatar (E04-REQ-05). Either
+    // way the client routes on the returned game_status.
     const game = latestGame(db);
-    if (!game || game.status === 'ended') {
+    if (!game) {
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
     const view = participantView(db, game.id, playerUuid);

@@ -81,6 +81,14 @@ export function PlayApp(): ReactNode {
     try {
       const restored = await api<PlayerMe>(`/api/players/me?player_uuid=${uuid}`);
       setMe(restored);
+      if (restored.game_status === 'ended') {
+        // Past the podium: the identity rides to the end screen and the SSE
+        // replay seats the phone back on its rank (E04-REQ-05).
+        setQuiz(null);
+        setState('no-game');
+        setResync(true);
+        return;
+      }
       setQuiz(await api<PreloadQuiz>('/api/game/quiz'));
       // Same surface the join flow lands on — the URL follows the lobby.
       window.history.replaceState(null, '', '/play/lobby');
@@ -633,7 +641,7 @@ function EndScreen({ rank, me }: { rank: number | null; me: ParticipantView | nu
       <button
         className="secondary"
         onClick={() => {
-          window.history.pushState(null, '', '/play/recap?classement=1');
+          window.history.pushState(null, '', '/play/standings');
           window.dispatchEvent(new PopStateEvent('popstate'));
         }}
       >

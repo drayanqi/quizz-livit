@@ -34,4 +34,4 @@ rules:
 decision:
   - "Decision: 2026-12-07 (at Hugo's delegation) — 'position' in the recap means answer order (speed rank within the question), exactly what EXPERIENCE.md Flow 2 already shows (« 2e — 912 pts »). Settles the epic's open question."
   - "Decision: 2026-12-07 (Hugo) — the rank is only earned by finding the answer, and « 1er » means premier à avoir trouvé: position_rank counts correct answers only; a wrong answer shows « Raté — 0 pt » with no rank."
-  - "Decision: 2026-12-07 (Hugo) — the payload carries the full standings; the end screen gains « Voir le classement complet » (cyan, beside the magenta recap CTA) and the recap page hosts the same section at its bottom."
+  - "Decision: 2026-12-07 (Hugo) — the payload carries the full standings, shown on a dedicated /play/standings view; the end screen gains « Voir le classement complet » (cyan, beside the magenta recap CTA) and the recap links to the same view at its bottom."
