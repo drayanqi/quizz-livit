@@ -192,3 +192,33 @@ export interface AnswerPayload {
   question_id: number;
   choice_id: number;
 }
+
+// ── E04 — player recap (epic-player-recap/contract.yaml) ──
+
+/** One question of the recap — every question of the quiz, answered and missed alike. */
+export interface RecapQuestion {
+  question_id: number;
+  position: number;
+  text: string;
+  /** /media/photos/{id} when the question has a photo, else null (LIVIT logo fallback). */
+  photo_url: string | null;
+  answered: boolean;
+  /** The picked choice when answered, null when missed. */
+  choice_id: number | null;
+  /** null when missed. */
+  correct: boolean | null;
+  /** 1 = fastest answer of that question (E03's answer.position); null when missed. */
+  position_rank: number | null;
+  /** 0 when missed. */
+  points: number;
+}
+
+/** GET /api/recap?player_uuid= — the read-only recap payload (E04 contract). */
+export interface RecapPayload {
+  quiz: { id: number; name: string };
+  /** Final rank in the game — the same value the podium push carried (E03-REQ-20). */
+  rank: number;
+  score: number;
+  /** Every question of the quiz, in position order. */
+  questions: RecapQuestion[];
+}

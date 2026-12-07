@@ -9,6 +9,7 @@ import { adminRoutes } from './admin.ts';
 import { mediaRoutes } from './questions.ts';
 import { joinRoutes } from './join.ts';
 import { liveRoutes, restoreLiveGame } from './live.ts';
+import { recapRoutes } from './recap.ts';
 import { createStreamHub } from './stream.ts';
 
 const WEB_DIST_DEFAULT = join(
@@ -49,6 +50,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await app.register(joinRoutes, { db, hub });
   // Live game routes (E03) — host token on the mutating calls (E03-REQ-19).
   await app.register(liveRoutes, { db, hub });
+  // Recap read path (E04) — derivation only from recorded answers, no writes.
+  await app.register(recapRoutes, { db });
   // AD-4 restore — a question whose window elapsed while the process was down
   // reveals at once (E03-REQ-23). Nobody is connected at startup; clients pick
   // the state up through the connect snapshot + reveal replay.

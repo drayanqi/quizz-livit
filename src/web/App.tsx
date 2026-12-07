@@ -4,6 +4,7 @@ import { api } from './api.ts';
 import { HostApp } from './HostApp.tsx';
 import { LivitLogo } from './LivitLogo.tsx';
 import { PlayApp } from './PlayApp.tsx';
+import { RecapApp } from './RecapApp.tsx';
 
 /**
  * Minimal path router — the SPA has three surfaces (/play, /host, /admin) and
@@ -25,6 +26,9 @@ function usePathNav(): { path: string; go: (to: string) => void } {
 
 export function App(): ReactNode {
   const { path, go } = usePathNav();
+  if (path === '/play/recap') {
+    return <RecapApp />;
+  }
   if (path === '/play' || path === '/play/lobby' || path === '/play/live') {
     return <PlayApp />;
   }

@@ -956,3 +956,63 @@ button.big {
   left: 48px;
   font-size: 20px;
 }
+
+/* ── Recap (E04) — the paddle after the quiz: one surface-raised card per
+   question, results in success/danger/ink-secondary (DESIGN.md tokens). */
+
+.recap-summary {
+  text-align: center;
+  font-size: 28px;
+  font-weight: 800;
+  margin: 0 0 24px;
+}
+
+.recap-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.recap-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  padding: 16px;
+}
+
+.recap-photo {
+  min-height: 160px;
+}
+
+.recap-photo img,
+.recap-photo .livit-logo {
+  min-height: 160px;
+}
+
+.recap-photo img {
+  height: auto;
+}
+
+.recap-photo .livit-logo {
+  width: 96px;
+  height: 96px;
+}
+
+.recap-result {
+  margin: 0;
+  font-weight: 800;
+  color: var(--ink-secondary);
+}
+
+.recap-result.ok {
+  color: var(--success);
+}
+
+.recap-result.ko {
+  color: var(--danger);
+}
