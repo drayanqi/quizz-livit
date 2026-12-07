@@ -60,3 +60,4 @@ Verify: After a played quiz, GET the recap by UUID — every question is there i
 
 - Decision: 2026-12-07 (at Hugo's delegation) — 'position' means answer order (speed rank within the question), exactly what EXPERIENCE.md Flow 2 shows (« 2e — 912 pts »); settles the epic's open question.
 - Decision: 2026-12-07 (at Hugo's delegation) — missed questions derive (questions without an answer row in E03); no rows are written at recap time — the epic stays a pure read path.
+- Status: 2026-12-07 — built by bmad-build-auto, merged via commit 7f72f6d7066c2b7680a3becb71e5a8a129c5116e.
