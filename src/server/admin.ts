@@ -79,8 +79,13 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
       .send({ ok: true });
   });
 
-  // E01-REQ-04 — list every quiz by name.
-  app.get('/admin/quizzes', async () => {
+  // E01-REQ-04 — list every quiz by name. A browser navigation to the API
+  // path (someone refreshing /admin/quizzes) gets the SPA list view instead:
+  // same client route renders it, while API clients keep their JSON.
+  app.get('/admin/quizzes', async (req, reply) => {
+    if ((req.headers.accept ?? '').includes('text/html')) {
+      return reply.redirect('/admin');
+    }
     return db.prepare(`SELECT ${QUIZ_COLUMNS} FROM quiz ORDER BY created_at DESC, id DESC`).all();
   });
 

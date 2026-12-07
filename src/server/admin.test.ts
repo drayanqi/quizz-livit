@@ -155,3 +155,19 @@ test('a session survives an app restart — SQLite-backed, not in-memory', async
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a browser refresh on the API list path lands on the SPA view, API clients get JSON', async () => {
+  await withApp(async ({ app }) => {
+    const cookie = await sessionCookie(app);
+    const browser = await app.inject({
+      url: '/admin/quizzes',
+      headers: { cookie, accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(browser.statusCode, 302);
+    assert.equal(browser.headers.location, '/admin');
+
+    const api = await app.inject({ url: '/admin/quizzes', headers: { cookie } });
+    assert.equal(api.statusCode, 200);
+    assert.deepEqual(api.json(), []);
+  });
+});
