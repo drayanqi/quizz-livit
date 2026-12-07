@@ -29,6 +29,9 @@ export function App(): ReactNode {
   if (path === '/play/recap') {
     return <RecapApp />;
   }
+  if (path === '/play/standings') {
+    return <RecapApp mode="standings" />;
+  }
   if (path === '/play' || path === '/play/lobby' || path === '/play/live') {
     return <PlayApp />;
   }

@@ -25,16 +25,17 @@ const resultLine = (q: RecapQuestion): string => {
  * by the localStorage uuid (INV-5 seam with E02's restore, nothing retyped).
  * French, tutoiement (INV-6), the 360–430px paddle (INV-7); a reload keeps it.
  */
-export function RecapApp(): ReactNode {
+export function RecapApp({ mode = 'recap' }: { mode?: 'recap' | 'standings' }): ReactNode {
   const uuid = useMemo(() => getOrCreatePlayerUuid(window.localStorage), []);
   const [state, setState] = useState<'loading' | 'ready' | 'not-found' | 'error'>('loading');
   const [recap, setRecap] = useState<RecapPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The end screen's « Voir le classement complet » lands here with the
-  // standings section already open.
-  const [showStandings, setShowStandings] = useState(
-    () => new URLSearchParams(window.location.search).get('classement') === '1',
-  );
+
+  /** SPA navigation — App's usePathNav re-reads the path on popstate. */
+  const go = (path: string) => {
+    window.history.pushState(null, '', path);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -74,26 +75,10 @@ export function RecapApp(): ReactNode {
         <h1 className="wordmark">LIVIT</h1>
         <p className="tagline">{recap.quiz.name}</p>
       </header>
-      <p className="recap-summary">
-        Tu termines {ord(recap.rank)} — {points(recap.score)}
-      </p>
-      <ul className="recap-list">
-        {recap.questions.map((q) => (
-          <li key={q.question_id} className="recap-card">
-            <div className="photo-frame recap-photo">
-              {q.photo_url ? <img src={q.photo_url} alt="" /> : <LivitLogo />}
-            </div>
-            <p className="q-display">{q.text}</p>
-            <p className={`recap-result ${q.answered ? (q.correct ? 'ok' : 'ko') : 'miss'}`}>
-              {resultLine(q)}
-            </p>
-          </li>
-        ))}
-      </ul>
-      {recap.standings.length > 1 && showStandings && (
-        <section className="standings-full" aria-label="Classement complet">
-          <h2>Classement complet</h2>
-          <ol>
+      {mode === 'standings' ? (
+        <>
+          <h2 className="standings-title">Classement complet</h2>
+          <ol className="standings-full">
             {recap.standings.map((row) => (
               <li key={row.rank} className={row.rank === recap.rank ? 'me' : ''}>
                 <span className="rank">{row.rank}</span>
@@ -103,12 +88,32 @@ export function RecapApp(): ReactNode {
               </li>
             ))}
           </ol>
-        </section>
-      )}
-      {recap.standings.length > 1 && (
-        <button className="secondary" onClick={() => setShowStandings((v) => !v)}>
-          {showStandings ? 'Masquer le classement' : 'Voir le classement complet'}
-        </button>
+          <button className="secondary" onClick={() => go('/play/recap')}>
+            Voir mon récap
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="recap-summary">
+            Tu termines {ord(recap.rank)} — {points(recap.score)}
+          </p>
+          <ul className="recap-list">
+            {recap.questions.map((q) => (
+              <li key={q.question_id} className="recap-card">
+                <div className="photo-frame recap-photo">
+                  {q.photo_url ? <img src={q.photo_url} alt="" /> : <LivitLogo />}
+                </div>
+                <p className="q-display">{q.text}</p>
+                <p className={`recap-result ${q.answered ? (q.correct ? 'ok' : 'ko') : 'miss'}`}>
+                  {resultLine(q)}
+                </p>
+              </li>
+            ))}
+          </ul>
+          <button className="secondary" onClick={() => go('/play/standings')}>
+            Voir le classement complet
+          </button>
+        </>
       )}
     </main>
   );

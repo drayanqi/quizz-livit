@@ -182,7 +182,7 @@ test('a refresh mid-game restores the seat instead of showing « aucune partie �
   });
 });
 
-test('an ended game has nothing to restore — the host creates the next one (INV-4)', async () => {
+test('an ended game still restores the seat — the end screen needs the identity (E04-REQ-05)', async () => {
   await withApp(async ({ app, dir }) => {
     const gameId = seedLobbyGame(dir);
     await join(app, { player_uuid: UUID, name: 'Léa', avatar_id: 3 });
@@ -190,9 +190,12 @@ test('an ended game has nothing to restore — the host creates the next one (IN
       .prepare("UPDATE game SET status = 'ended', phase = 'podium' WHERE id = ?")
       .run(gameId);
 
+    // The seat comes back with its status: the client routes on it and the
+    // SSE podium replay seats the phone back on its rank.
     const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID}` });
-    assert.equal(me.statusCode, 409);
-    assert.equal(me.json().error.code, 'NO_OPEN_GAME');
+    assert.equal(me.statusCode, 200);
+    assert.equal(me.json().game_status, 'ended');
+    assert.equal(me.json().name, 'Léa');
     const quiz = await app.inject({ method: 'GET', url: '/api/game/quiz' });
     assert.equal(quiz.statusCode, 409);
   });
