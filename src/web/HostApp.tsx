@@ -198,16 +198,22 @@ export function HostApp(): ReactNode {
         <QuestionStage view={view} remainingMs={remainingMs} />
       )}
       {view.phase === 'standings' && <StandingsStage scores={view.scores} />}
-      {view.phase === 'podium' && <PodiumStage view={view} />}
+      {view.phase === 'podium' && <PodiumStage view={view} onNewGame={() => setView(null)} />}
       {view.status === 'running' && <RosterStrip players={view.players} />}
-      {token && view.status === 'running' && (
-        <button type="button" className="advance" onClick={() => void advance()}>
-          Enchaîner
-        </button>
-      )}
-      <p className={`advance-hint${token ? '' : ' readonly'}`}>
-        {token ? 'Espace ou → pour enchaîner' : 'Mode observation — cet écran ne commande pas la partie'}
-      </p>
+      <footer className="advance-bar">
+        {(!token || view.status === 'running') && (
+          <p className={`advance-hint${token ? '' : ' readonly'}`}>
+            {token
+              ? 'Espace ou → pour enchaîner'
+              : 'Mode observation — cet écran ne commande pas la partie'}
+          </p>
+        )}
+        {token && view.status === 'running' && (
+          <button type="button" className="advance" onClick={() => void advance()}>
+            Enchaîner
+          </button>
+        )}
+      </footer>
       {error && (
         <p className="error stage-error" role="alert">
           {error}
@@ -265,8 +271,11 @@ function SetupPick({ onPicked }: { onPicked: (created: HostGameCreated) => Promi
               onClick={() => void pick(quiz)}
             >
               {quiz.name}
-              <span className="count">
-                {quiz.question_count} question{quiz.question_count > 1 ? 's' : ''}
+              <span className="pick-side">
+                <span className="count">
+                  {quiz.question_count} question{quiz.question_count > 1 ? 's' : ''}
+                </span>
+                <span className="play">Jouer</span>
               </span>
             </button>
           </li>
@@ -456,8 +465,9 @@ function StandingsStage({ scores }: { scores: HostGameView['scores'] }): ReactNo
   );
 }
 
-/** E03-REQ-20 — top 3 in Gold on stage, the rest of the ranking below. */
-function PodiumStage({ view }: { view: HostGameView }): ReactNode {
+/** E03-REQ-20 — top 3 in Gold on stage, the rest of the ranking below, and
+ *  the way back to the quiz list once the game is over (INV-4 reopens there). */
+function PodiumStage({ view, onNewGame }: { view: HostGameView; onNewGame: () => void }): ReactNode {
   const top3 = view.scores.slice(0, 3);
   const rest = view.scores.slice(3);
   return (
@@ -485,6 +495,9 @@ function PodiumStage({ view }: { view: HostGameView }): ReactNode {
           ))}
         </ol>
       )}
+      <button className="primary big" onClick={onNewGame}>
+        Nouvelle partie
+      </button>
     </section>
   );
 }
