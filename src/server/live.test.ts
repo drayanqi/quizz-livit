@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
@@ -440,6 +441,10 @@ test('the live game survives a restart — a second app instance on the same SQL
 
   // — the app process restarts on the same data dir —
   const appB = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  await appB.listen({ port: 0, host: '127.0.0.1' });
+  const addressB = appB.server.address();
+  const baseB = `http://127.0.0.1:${typeof addressB === 'object' && addressB ? addressB.port : 0}`;
+  const controller = new AbortController();
   try {
     const view = await appB.inject({ method: 'GET', url: '/api/host/game' });
     assert.equal(view.statusCode, 200);
@@ -447,6 +452,18 @@ test('the live game survives a restart — a second app instance on the same SQL
     assert.equal(state.status, 'running');
     assert.equal(state.phase, 'question');
     assert.equal(state.question_index, 1);
+
+    // E03-REQ-24 — a phone reconnecting mid-question (window still open) gets
+    // the snapshot and the question view IS the current truth: no reveal
+    // replay exists to fake a state the machine never reached.
+    const stream = await fetch(`${baseB}/api/stream?player=${UUID_A}`, {
+      signal: controller.signal,
+      headers: { accept: 'text/event-stream' },
+    });
+    const events = sseReader(stream.body!);
+    const snapshot = await within(nextEvent(events, 'game'), 1000);
+    assert.equal((JSON.parse(snapshot.data) as GameSnapshot).phase, 'question');
+    await assert.rejects(within(nextEvent(events, 'reveal'), 300));
 
     const refused = await createGame(appB, quizId);
     assert.equal(refused.statusCode, 409, 'INV-4 survives the restart too');
@@ -458,6 +475,8 @@ test('the live game survives a restart — a second app instance on the same SQL
     assert.equal(step.statusCode, 200, 'the evening continues where it stopped');
     assert.equal(gameRow(dir).phase, 'reveal');
   } finally {
+    // The hijacked request would deadlock app.close() — drop the stream first.
+    controller.abort();
     await appB.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -850,6 +869,314 @@ test('answers recorded before the reveal survive a restart and score right (E03-
     );
   } finally {
     await appB.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── Story 3.3 — the rehearsal: restart restore, reconnect resync, 40 clients ──
+
+test('a restart mid-lobby keeps the roster and ready states (E03-REQ-18)', async () => {
+  const dir = tempDir('quizz-livit-s3-lobby-');
+  const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  const quizId = seedQuiz(dir, 2);
+  const created = (await createGame(appA, quizId)).json() as { host_token: string };
+  await join(appA, UUID_A, 'Léa');
+  await join(appA, UUID_B, 'Karim');
+  await appA.inject({ method: 'POST', url: '/api/players/me/ready', payload: { player_uuid: UUID_A } });
+  await appA.close();
+
+  // — the app process restarts on the same data dir —
+  const appB = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  try {
+    const view = (await appB.inject({ method: 'GET', url: '/api/host/game' })).json() as {
+      status: string;
+      players: { name: string; ready: boolean }[];
+    };
+    assert.equal(view.status, 'lobby');
+    assert.deepEqual(
+      view.players.map((p) => ({ name: p.name, ready: p.ready })),
+      [
+        { name: 'Léa', ready: true },
+        { name: 'Karim', ready: false },
+      ],
+      'the roster and its ready states survived the restart (INV-5 restore path)',
+    );
+    // The lobby still works exactly like before the outage.
+    const late = await join(appB, UUID_C, 'Anaïs');
+    assert.equal(late.statusCode, 201);
+    const ready = await appB.inject({
+      method: 'POST',
+      url: '/api/players/me/ready',
+      payload: { player_uuid: UUID_B },
+    });
+    assert.equal(ready.statusCode, 200);
+  } finally {
+    await appB.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Question ids (position order) and each one's correct choice id, read once. */
+function quizAnswerKeys(dir: string): { questionIds: number[]; correctIds: number[] } {
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    const questionIds = (db.prepare('SELECT id FROM question ORDER BY position').all() as { id: number }[]).map(
+      (row) => row.id,
+    );
+    const correctIds = questionIds.map(
+      (id) => (db.prepare('SELECT id FROM choice WHERE question_id = ? AND is_correct = 1').get(id) as { id: number }).id,
+    );
+    return { questionIds, correctIds };
+  } finally {
+    db.close();
+  }
+}
+
+test('a past-due window reveals at once on restart, and reconnects resync onto the truth (E03-REQ-18/23/24)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const dir = tempDir('quizz-livit-s3-restore-');
+  const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  const quizId = seedQuiz(dir, 2);
+  const created = (await createGame(appA, quizId)).json() as { host_token: string };
+  await join(appA, UUID_A, 'Léa');
+  await join(appA, UUID_B, 'Karim');
+  // Anaïs never answers: her seat is the drop-swallowed question — a miss.
+  await join(appA, UUID_C, 'Anaïs');
+  await startGame(appA, created.host_token);
+  t.mock.timers.tick(1_000);
+  await answer(appA, {
+    player_uuid: UUID_A,
+    question_id: quizFirstQuestionId(dir),
+    choice_id: correctChoiceAt(dir, 1),
+  });
+  // The outage outlasts the window: the question dies pending while "down".
+  t.mock.timers.tick(QUESTION_DURATION_MS + 1_000);
+  await appA.close();
+
+  // — the process restarts on the same data dir: the reveal pushes itself
+  // at once, before any request reaches the app (E03-REQ-23) —
+  const appB = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  await appB.listen({ port: 0, host: '127.0.0.1' });
+  const addressB = appB.server.address();
+  const baseB = `http://127.0.0.1:${typeof addressB === 'object' && addressB ? addressB.port : 0}`;
+  const controllers: AbortController[] = [];
+  try {
+    const row = gameRow(dir);
+    assert.equal(row.phase, 'reveal', 'the past-due reveal fired on startup, no host action');
+    assert.equal(row.status, 'running');
+    assert.equal(row.current_question_id, quizFirstQuestionId(dir), 'the question state is intact');
+    assert.deepEqual(
+      answerRows(dir).map((r) => ({ points: r.points, position: r.position })),
+      [{ points: 967, position: 1 }],
+      'the answers recorded before the kill are intact',
+    );
+
+    const view = (await appB.inject({ method: 'GET', url: '/api/host/game' })).json() as {
+      phase: string;
+      correct_choice_id?: number;
+      scores: { name: string; score: number }[];
+    };
+    assert.equal(view.phase, 'reveal');
+    assert.equal(view.correct_choice_id, correctChoiceAt(dir, 1), 'INV-3 — revealed to the host view');
+
+    // Every (re)connect lands on the current truth: snapshot first, then the
+    // reveal replay — personalized for a player, aggregate for the host.
+    const openStream = async (query: string): Promise<{ events: ReturnType<typeof sseReader>; stop: () => void }> => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      const stream = await fetch(`${baseB}/api/stream?${query}`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      return { events: sseReader(stream.body!), stop: () => controller.abort() };
+    };
+
+    const karim = await openStream(`player=${UUID_B}`);
+    const karimSnapshot = await within(nextEvent(karim.events, 'game'), 1000);
+    assert.equal((JSON.parse(karimSnapshot.data) as GameSnapshot).phase, 'reveal');
+    const karimReplay = JSON.parse((await within(nextEvent(karim.events, 'reveal'), 1000)).data) as RevealEvent;
+    assert.equal(karimReplay.correct_choice_id, correctChoiceAt(dir, 1));
+    assert.equal('result' in karimReplay, false, 'no answer row — « Pas de réponse — 0 pt »');
+
+    const lea = await openStream(`player=${UUID_A}`);
+    await within(nextEvent(lea.events, 'game'), 1000);
+    const leaReplay = JSON.parse((await within(nextEvent(lea.events, 'reveal'), 1000)).data) as RevealEvent;
+    assert.deepEqual(leaReplay.result, {
+      choice_id: correctChoiceAt(dir, 1),
+      correct: true,
+      points: 967,
+      position: 1,
+    }, 'her score and arrival position are exactly what she earned before the drop');
+
+    const host = await openStream('role=host');
+    await within(nextEvent(host.events, 'game'), 1000);
+    const hostReplay = JSON.parse((await within(nextEvent(host.events, 'reveal'), 1000)).data) as RevealEvent;
+    assert.equal('result' in hostReplay, false, 'the host connection gets the aggregate');
+
+    // The evening continues: advance → standings. While the standings are up,
+    // a phone connecting then still lands on the reveal (its between-questions
+    // view); a second host tab does NOT — it is already past the reveal.
+    const step = await advance(appB, created.host_token);
+    assert.equal(step.statusCode, 200);
+    await within(nextEvent(host.events, 'standings'), 1000);
+
+    const anais = await openStream(`player=${UUID_C}`);
+    const anaisSnapshot = await within(nextEvent(anais.events, 'game'), 1000);
+    assert.equal((JSON.parse(anaisSnapshot.data) as GameSnapshot).phase, 'standings');
+    const anaisReplay = JSON.parse((await within(nextEvent(anais.events, 'reveal'), 1000)).data) as RevealEvent;
+    assert.equal('result' in anaisReplay, false);
+
+    const host2 = await openStream('role=host');
+    const host2Snapshot = await within(nextEvent(host2.events, 'game'), 1000);
+    assert.equal((JSON.parse(host2Snapshot.data) as GameSnapshot).phase, 'standings');
+    await assert.rejects(within(nextEvent(host2.events, 'reveal'), 300), 'no replay for the host during standings');
+
+    const next = await advance(appB, created.host_token);
+    assert.equal(next.statusCode, 200, 'the machine takes the next step after the restore');
+    const open = await within(nextEvent(host.events, 'question_open'), 1000);
+    assert.equal((JSON.parse(open.data) as QuestionOpenEvent).index, 2);
+    assert.equal(gameRow(dir).phase, 'question');
+  } finally {
+    for (const controller of controllers) controller.abort();
+    await appB.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('40 concurrent clients play a full quiz with only answer and advance traffic (E03-REQ-21, INV-2)', async () => {
+  const PLAYERS = 40;
+  const QUESTIONS = 40;
+  const dir = tempDir('quizz-livit-s3-rehearsal-');
+  const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const address = app.server.address();
+  const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+  // The INV-2 audit: every client-initiated request on the real wire. app.inject
+  // never reaches this server, so the setup calls (create/join/start) stay out
+  // of the log by construction — everything logged happened over real sockets.
+  const requests: { m: string; u: string }[] = [];
+  app.server.on('request', (req) => {
+    requests.push({ m: req.method ?? '', u: (req.url ?? '').split('?')[0] });
+  });
+  const controllers: AbortController[] = [];
+  try {
+    const quizId = seedQuiz(dir, QUESTIONS);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    const uuids = Array.from({ length: PLAYERS }, () => randomUUID());
+    for (const [i, uuid] of uuids.entries()) await join(app, uuid, `Joueur ${i + 1}`);
+    const { questionIds, correctIds } = quizAnswerKeys(dir);
+    assert.equal(questionIds.length, QUESTIONS);
+
+    // 40 SSE connections held open for the whole quiz (the one transport).
+    const streams = await Promise.all(
+      uuids.map((uuid) => {
+        const controller = new AbortController();
+        controllers.push(controller);
+        return fetch(`${base}/api/stream?player=${uuid}`, {
+          signal: controller.signal,
+          headers: { accept: 'text/event-stream' },
+        });
+      }),
+    );
+    for (const stream of streams) assert.equal(stream.status, 200);
+    const events = sseReader(streams[0].body!);
+    await within(nextEvent(events, 'game'), 1000); // connect snapshot (lobby)
+    assert.equal((await startGame(app, created.host_token)).statusCode, 200, 'question 1 opens');
+
+    const answerPost = (uuid: string, questionId: number, choiceId: number) =>
+      fetch(`${base}/api/answers`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ player_uuid: uuid, question_id: questionId, choice_id: choiceId }),
+      });
+    const advancePost = () =>
+      fetch(`${base}/api/host/game/advance`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ host_token: created.host_token }),
+      });
+
+    const quizStart = Date.now();
+    let slowestBatchMs = 0;
+    for (let q = 1; q <= QUESTIONS; q += 1) {
+      if (q > 1) {
+        const open = await within(nextEvent(events, 'question_open'), 1000);
+        assert.equal((JSON.parse(open.data) as QuestionOpenEvent).index, q);
+      }
+      // The full room taps at once — 40 concurrent answers on one question.
+      const batchStart = Date.now();
+      const responses = await Promise.all(
+        uuids.map((uuid) => answerPost(uuid, questionIds[q - 1], correctIds[q - 1])),
+      );
+      slowestBatchMs = Math.max(slowestBatchMs, Date.now() - batchStart);
+      for (const res of responses) assert.equal(res.status, 200, `question ${q} answer must register`);
+      // The all-answered reveal fires on the 40th answer, with the reader's
+      // own personal result — correct, speed-scored, arrival position 1..40.
+      const reveal = JSON.parse((await within(nextEvent(events, 'reveal'), 1000)).data) as RevealEvent;
+      assert.equal(reveal.index, q);
+      assert.equal(reveal.correct_choice_id, correctIds[q - 1]);
+      assert.ok(reveal.result, 'the reader answered — a personal result rides the reveal');
+      assert.equal(reveal.result!.correct, true);
+      assert.ok(reveal.result!.points >= 500 && reveal.result!.points <= 1000, `speed points in range, got ${reveal.result!.points}`);
+      assert.ok(reveal.result!.position >= 1 && reveal.result!.position <= PLAYERS);
+      // The host chains: reveal → standings → next question (or podium).
+      assert.equal((await advancePost()).status, 200);
+      const standings = JSON.parse((await within(nextEvent(events, 'standings'), 1000)).data) as StandingsEvent;
+      assert.equal(standings.ranking.length, PLAYERS, 'the standings cover the whole room');
+      for (let i = 1; i < PLAYERS; i += 1) {
+        assert.ok(standings.ranking[i - 1].score >= standings.ranking[i].score, 'standings stay sorted');
+      }
+      assert.ok(
+        standings.ranking[PLAYERS - 1].score >= 500 * q,
+        'everyone answered every question correctly — even last place',
+      );
+      assert.equal((await advancePost()).status, 200);
+    }
+    const podium = JSON.parse((await within(nextEvent(events, 'podium'), 1000)).data) as PodiumEvent;
+    assert.equal(podium.top3.length, 3);
+    assert.ok(podium.you && podium.you.rank >= 1 && podium.you.rank <= PLAYERS, 'the reader keeps a real rank');
+
+    const elapsedMs = Date.now() - quizStart;
+    assert.ok(elapsedMs < 30_000, `the full quiz must complete in seconds, took ${elapsedMs} ms`);
+    assert.ok(slowestBatchMs < 2_000, `no player-visible lag in answer registration, worst batch ${slowestBatchMs} ms`);
+
+    // INV-2 audit — from the first answer POST onward the wire carries ONLY
+    // answers and host advances; before it, only the 40 stream connections.
+    const firstAnswer = requests.findIndex((r) => r.u === '/api/answers');
+    assert.ok(firstAnswer > 0, 'the answers ran over real sockets');
+    for (const [i, r] of requests.entries()) {
+      if (i < firstAnswer) {
+        assert.equal(`${r.m} ${r.u}`, 'GET /api/stream', `unexpected pre-question request: ${r.m} ${r.u}`);
+      } else {
+        assert.ok(
+          (r.m === 'POST' && r.u === '/api/answers') || (r.m === 'POST' && r.u === '/api/host/game/advance'),
+          `INV-2 violation on the wire: ${r.m} ${r.u}`,
+        );
+      }
+    }
+    const answerCount = requests.filter((r) => r.u === '/api/answers').length;
+    const advanceCount = requests.filter((r) => r.u === '/api/host/game/advance').length;
+    assert.equal(answerCount, PLAYERS * QUESTIONS, 'exactly 40 answers per question');
+    assert.equal(advanceCount, QUESTIONS * 2, 'exactly two advances per question');
+
+    // The recorded truth: every question holds 40 rows, arrival positions 1..40.
+    const rows = answerRows(dir);
+    assert.equal(rows.length, PLAYERS * QUESTIONS);
+    const firstQuestionRows = rows.filter((r) => r.question_id === questionIds[0]);
+    assert.deepEqual(
+      firstQuestionRows.map((r) => r.position).sort((a, b) => a - b),
+      Array.from({ length: PLAYERS }, (_, i) => i + 1),
+      'arrival positions are exactly 1..40',
+    );
+    for (const r of firstQuestionRows) {
+      assert.ok(r.points >= 500 && r.points <= 1000, 'every correct answer is speed-scored');
+    }
+    assert.equal(gameRow(dir).status, 'ended');
+    assert.equal(gameRow(dir).phase, 'podium');
+  } finally {
+    // The hijacked requests would deadlock app.close() — drop the streams first.
+    for (const controller of controllers) controller.abort();
+    await app.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

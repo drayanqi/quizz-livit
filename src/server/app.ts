@@ -8,7 +8,7 @@ import { openDb } from './db.ts';
 import { adminRoutes } from './admin.ts';
 import { mediaRoutes } from './questions.ts';
 import { joinRoutes } from './join.ts';
-import { liveRoutes } from './live.ts';
+import { liveRoutes, restoreLiveGame } from './live.ts';
 import { createStreamHub } from './stream.ts';
 
 const WEB_DIST_DEFAULT = join(
@@ -49,6 +49,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await app.register(joinRoutes, { db, hub });
   // Live game routes (E03) — host token on the mutating calls (E03-REQ-19).
   await app.register(liveRoutes, { db, hub });
+  // AD-4 restore — a question whose window elapsed while the process was down
+  // reveals at once (E03-REQ-23). Nobody is connected at startup; clients pick
+  // the state up through the connect snapshot + reveal replay.
+  restoreLiveGame(db, hub);
 
   app.get('/health', async (_req, reply) => {
     return reply.type('text/plain').code(200).send('OK');

@@ -615,6 +615,36 @@ button.danger {
   margin: 8px 0;
 }
 
+/* Reconnect overlay (E03-REQ-24) — full-screen while the stream is down,
+   auto-dismisses on return; no retry button (EventSource reconnects itself). */
+.reconnect-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  /* Surface Base at 88% — the paddle stays a calm dark surface (DESIGN.md). */
+  background: rgba(23, 11, 38, 0.88);
+}
+
+.reconnect-overlay p {
+  margin: 0;
+}
+
+.reconnect-overlay p:first-child {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--cyan);
+}
+
+.reconnect-overlay p:last-child {
+  color: var(--ink-secondary);
+}
+
 /* ── Host surface (E03) — the projected stage: big type, disco-dark, no clutter.
    Read from 10 meters: if a size feels too big, it is still too small (DESIGN.md). */
 

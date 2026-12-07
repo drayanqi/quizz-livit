@@ -61,6 +61,9 @@ export function PlayApp(): ReactNode {
   const [players, setPlayers] = useState<RosterEvent['players']>([]);
   const [live, setLive] = useState<LiveState | null>(null);
   const [end, setEnd] = useState<{ rank: number | null } | null>(null);
+  // E03-REQ-24 — the stream is down while EventSource retries itself: the
+  // overlay covers whatever screen is up and auto-dismisses on return.
+  const [reconnecting, setReconnecting] = useState(false);
   // Synchronous guard: between the first tap and the re-render a second tap
   // would still see `locked === null` — the ref makes one-tap-one-POST exact,
   // scoped to the question it locked (a new question opens the taps again).
@@ -112,6 +115,8 @@ export function PlayApp(): ReactNode {
   useEffect(() => {
     if (!seated) return;
     const source = new EventSource(`/api/stream?player=${uuid}`);
+    source.onopen = () => setReconnecting(false);
+    source.onerror = () => setReconnecting(true);
     source.addEventListener('roster', (event) => {
       setPlayers((JSON.parse((event as MessageEvent).data) as RosterEvent).players);
     });
@@ -168,10 +173,22 @@ export function PlayApp(): ReactNode {
     });
     source.addEventListener('reveal', (event) => {
       const reveal = JSON.parse((event as MessageEvent).data) as RevealEvent;
+      // The connect-time replay can arrive with no live state at all (a phone
+      // (re)connecting during the standings) — rebuild from the event; a
+      // reveal for the question already on screen merges into it.
       setLive((current) =>
-        current
+        current && current.index === reveal.index
           ? { ...current, revealed: true, correct: reveal.correct_choice_id, result: reveal.result ?? null }
-          : current,
+          : {
+              index: reveal.index,
+              revealAt: null,
+              answered: 0,
+              locked: null,
+              error: null,
+              revealed: true,
+              correct: reveal.correct_choice_id,
+              result: reveal.result ?? null,
+            },
       );
     });
     source.addEventListener('podium', (event) => {
@@ -231,21 +248,29 @@ export function PlayApp(): ReactNode {
   }
   if (state === 'lobby' && me && quiz) {
     const question = live ? quiz.questions[live.index - 1] : undefined;
-    if (live && question) {
-      return (
-        <LiveQuestion
-          quiz={quiz}
-          question={question}
-          live={live}
-          total={players.length}
-          onAnswer={answer}
-        />
-      );
-    }
-    if (end) {
-      return <EndScreen rank={end.rank} />;
-    }
-    return <Lobby uuid={uuid} me={me} quiz={quiz} players={players} />;
+    return (
+      <>
+        {reconnecting && (
+          <div className="reconnect-overlay" role="status">
+            <p>Reconnexion…</p>
+            <p>ton score est gardé</p>
+          </div>
+        )}
+        {live && question ? (
+          <LiveQuestion
+            quiz={quiz}
+            question={question}
+            live={live}
+            total={players.length}
+            onAnswer={answer}
+          />
+        ) : end ? (
+          <EndScreen rank={end.rank} />
+        ) : (
+          <Lobby uuid={uuid} me={me} quiz={quiz} players={players} />
+        )}
+      </>
+    );
   }
   return (
     <JoinScreen

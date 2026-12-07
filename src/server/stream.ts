@@ -1,6 +1,13 @@
 import type { ServerResponse } from 'node:http';
 import type { Database } from 'better-sqlite3';
-import type { GamePhase, GameSnapshot, GameStatus, ScoreRow } from '../shared/types.ts';
+import type {
+  GamePhase,
+  GameSnapshot,
+  GameStatus,
+  PersonalResult,
+  RevealEvent,
+  ScoreRow,
+} from '../shared/types.ts';
 
 // AD-3 — one SSE connection per client; a comment ping keeps idle proxies
 // (nginx default proxy_read_timeout 60s) from eating a silent stream.
@@ -141,5 +148,75 @@ export function gameSnapshot(
     phase: game.phase as GamePhase,
     question_index: questionIndex,
     scores: scoreRows(db, game.id),
+  };
+}
+
+/** 1-based position of a question, for the event payloads' `index`. */
+export const questionPosition = (db: Database, questionId: number): number | undefined =>
+  (db.prepare('SELECT position FROM question WHERE id = ?').get(questionId) as
+    | { position: number }
+    | undefined)?.position;
+
+/** The single correct choice of a question (INV-3 — E01 stores exactly one). */
+export const correctChoiceId = (db: Database, questionId: number): number | undefined =>
+  (db.prepare('SELECT id FROM choice WHERE question_id = ? AND is_correct = 1').get(questionId) as
+    | { id: number }
+    | undefined)?.id;
+
+/**
+ * The answering player's own outcome at the reveal. No answer row (missed
+ * question) → undefined: the contract omits `result` then, and the phone
+ * renders « Pas de réponse — 0 pt ».
+ */
+const personalResult = (
+  db: Database,
+  gameId: number,
+  questionId: number,
+  playerUuid: string,
+): PersonalResult | undefined => {
+  const participant = db
+    .prepare('SELECT id FROM participant WHERE game_id = ? AND player_uuid = ?')
+    .get(gameId, playerUuid) as { id: number } | undefined;
+  if (!participant) return undefined;
+  const row = db
+    .prepare(
+      `SELECT a.choice_id, a.points, a.position, c.is_correct
+       FROM answer a JOIN choice c ON c.id = a.choice_id
+       WHERE a.game_id = ? AND a.question_id = ? AND a.participant_id = ?`,
+    )
+    .get(gameId, questionId, participant.id) as
+    | { choice_id: number; points: number; position: number; is_correct: number }
+    | undefined;
+  if (!row) return undefined;
+  return {
+    choice_id: row.choice_id,
+    correct: row.is_correct === 1,
+    points: row.points,
+    position: row.position,
+  };
+};
+
+/**
+ * The `reveal` event payload for one connection — the single correct choice
+ * (INV-3) plus the answering player's own `result` (absent for a missed
+ * question and for the host/aggregate). One builder for the live broadcast
+ * AND the connect-time replay, so the payload shape has exactly one source.
+ * `null` when no question is current or INV-3 is broken upstream.
+ */
+export function revealPayload(
+  db: Database,
+  game: { id: number; current_question_id: number | null },
+  playerUuid: string | undefined,
+): RevealEvent | null {
+  const questionId = game.current_question_id;
+  if (questionId === null) return null;
+  const correct = correctChoiceId(db, questionId);
+  if (correct === undefined) return null;
+  const result =
+    playerUuid === undefined ? undefined : personalResult(db, game.id, questionId, playerUuid);
+  return {
+    index: questionPosition(db, questionId) ?? 0,
+    correct_choice_id: correct,
+    ...(result ? { result } : {}),
   };
 }

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Database } from 'better-sqlite3';
 import { AVATAR_COUNT, PLAYER_UUID_RE, type PreloadQuiz } from '../shared/types.ts';
-import { gameSnapshot, latestGame, type StreamHub } from './stream.ts';
+import { gameSnapshot, latestGame, revealPayload, type StreamHub } from './stream.ts';
 
 // E02 contract rules: name is required, 1..20 characters, no moderation.
 const NAME_MAX = 20;
@@ -103,7 +103,18 @@ export async function joinRoutes(
     // E03 contract — a `game` snapshot is always sent first on (re)connect:
     // the source of truth every client reconciles from (AD-4 restart, drops).
     const game = latestGame(db);
-    if (game) hub.send(raw, hub.event('game', gameSnapshot(db, game)));
+    if (game) {
+      hub.send(raw, hub.event('game', gameSnapshot(db, game)));
+      // E03-REQ-24 — a (re)connect during the reveal replays it, so a blip that
+      // swallowed the event still lands the client on the current truth. Phones
+      // keep the reveal up through the standings (their view between questions);
+      // the host is already past it by then and reads the standings off the
+      // snapshot instead. One payload builder with the live broadcast.
+      if (game.phase === 'reveal' || (game.phase === 'standings' && !isHost)) {
+        const replay = revealPayload(db, game, playerUuid ?? undefined);
+        if (replay) hub.send(raw, hub.event('reveal', replay));
+      }
+    }
     // New connections get the current roster at once: EventSource cannot
     // replay a broadcast that fired before it connected.
     const lobby = lobbyGame(db);

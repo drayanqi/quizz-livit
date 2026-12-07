@@ -8,10 +8,17 @@ import {
   type HostGameCreated,
   type HostGameView,
   type HostQuizOption,
-  type PersonalResult,
 } from '../shared/types.ts';
 import { preloadQuiz } from './join.ts';
-import { gameSnapshot, latestGame, scoreRows, type StreamHub } from './stream.ts';
+import {
+  correctChoiceId,
+  gameSnapshot,
+  latestGame,
+  questionPosition,
+  revealPayload,
+  scoreRows,
+  type StreamHub,
+} from './stream.ts';
 
 const isoNow = () => new Date().toISOString();
 
@@ -35,50 +42,37 @@ const fullGameRow = (db: Database, id: number): GameRow | undefined =>
     )
     .get(id) as GameRow | undefined;
 
-/** 1-based position of a question, for the event payloads' `index`. */
-const questionPosition = (db: Database, questionId: number): number | undefined =>
-  (db.prepare('SELECT position FROM question WHERE id = ?').get(questionId) as
-    | { position: number }
-    | undefined)?.position;
-
-/** The single correct choice of a question (INV-3 — E01 stores exactly one). */
-const correctChoiceId = (db: Database, questionId: number): number | undefined =>
-  (db.prepare('SELECT id FROM choice WHERE question_id = ? AND is_correct = 1').get(questionId) as
-    | { id: number }
-    | undefined)?.id;
+/**
+ * The reveal step — one path, three triggers (host advance, all-answered,
+ * restart restore). Phase persists first (AD-4), then the event rides the
+ * stream: the host and untagged watchers get the aggregate, each answering
+ * player their `result`.
+ */
+const revealQuestion = (db: Database, hub: StreamHub, game: GameRow): boolean => {
+  const payload = revealPayload(db, game, undefined);
+  if (!payload) return false; // INV-3 violation upstream — the host fallback stays in charge
+  db.prepare("UPDATE game SET phase = 'reveal' WHERE id = ?").run(game.id);
+  hub.broadcastEach((playerUuid) => {
+    const per = revealPayload(db, game, playerUuid);
+    return per === null ? '' : hub.event('reveal', per);
+  });
+  return true;
+};
 
 /**
- * The answering player's own outcome at the reveal. No answer row (missed
- * question) → undefined: the contract omits `result` then, and the phone
- * renders « Pas de réponse — 0 pt ».
+ * E03-REQ-23 (AD-4) — called once at process start: a question whose window
+ * elapsed while the process was down reveals at once instead of leaving the
+ * question stuck open. A window still open keeps the phase — the host screen
+ * re-arms its timer from the persisted reveal_at and stays the trigger.
  */
-const personalResult = (
-  db: Database,
-  gameId: number,
-  questionId: number,
-  playerUuid: string,
-): PersonalResult | undefined => {
-  const participant = db
-    .prepare('SELECT id FROM participant WHERE game_id = ? AND player_uuid = ?')
-    .get(gameId, playerUuid) as { id: number } | undefined;
-  if (!participant) return undefined;
-  const row = db
-    .prepare(
-      `SELECT a.choice_id, a.points, a.position, c.is_correct
-       FROM answer a JOIN choice c ON c.id = a.choice_id
-       WHERE a.game_id = ? AND a.question_id = ? AND a.participant_id = ?`,
-    )
-    .get(gameId, questionId, participant.id) as
-    | { choice_id: number; points: number; position: number; is_correct: number }
-    | undefined;
-  if (!row) return undefined;
-  return {
-    choice_id: row.choice_id,
-    correct: row.is_correct === 1,
-    points: row.points,
-    position: row.position,
-  };
-};
+export function restoreLiveGame(db: Database, hub: StreamHub): void {
+  const latest = latestGame(db);
+  const game = latest ? fullGameRow(db, latest.id) : undefined;
+  if (!game || game.status !== 'running' || game.phase !== 'question') return;
+  const revealMs = game.question_reveal_at ? Date.parse(game.question_reveal_at) : 0;
+  if (Date.now() < revealMs) return;
+  revealQuestion(db, hub, game);
+}
 
 /**
  * Live game module (E03): the host endpoints and the game state machine, on
@@ -126,26 +120,6 @@ export async function liveRoutes(
         reveal_at: revealAt,
       }),
     );
-  };
-
-  /**
-   * The reveal step — one path, two triggers (host advance, all-answered).
-   * Phase persists first (AD-4), then the event rides the stream: the host and
-   * untagged watchers get the aggregate, each answering player their `result`.
-   */
-  const revealQuestion = (game: GameRow): boolean => {
-    const questionId = game.current_question_id;
-    if (questionId === null) return false;
-    const correct = correctChoiceId(db, questionId);
-    if (correct === undefined) return false; // INV-3 violation upstream — the host fallback stays in charge
-    db.prepare("UPDATE game SET phase = 'reveal' WHERE id = ?").run(game.id);
-    const index = questionPosition(db, questionId);
-    hub.broadcastEach((playerUuid) => {
-      const result =
-        playerUuid === undefined ? undefined : personalResult(db, game.id, questionId, playerUuid);
-      return hub.event('reveal', { index, correct_choice_id: correct, ...(result ? { result } : {}) });
-    });
-    return true;
   };
 
   // The setup picker — public read, the session-gated /admin list stays admin-only.
@@ -280,7 +254,7 @@ export async function liveRoutes(
 
     if (game.phase === 'question') {
       // Reveal: the single correct choice, and nothing else about the quiz (INV-3).
-      if (!revealQuestion(game)) {
+      if (!revealQuestion(db, hub, game)) {
         return reply.code(500).send({
           error: { code: 'INTERNAL_ERROR', message: 'Erreur inattendue.' },
         });
@@ -428,7 +402,7 @@ export async function liveRoutes(
         n: number;
       }
     ).n;
-    if (position >= joined) revealQuestion(game);
+    if (position >= joined) revealQuestion(db, hub, game);
     return { ok: true };
   });
 }
