@@ -79,8 +79,9 @@ export async function joinRoutes(
   app.get('/api/stream', async (req, reply) => {
     const query = (req.query ?? {}) as { player?: string; role?: string };
     const isHost = query.role === 'host';
-    const isPlayer = typeof query.player === 'string' && PLAYER_UUID_RE.test(query.player);
-    if (!isHost && !isPlayer) {
+    const playerUuid =
+      typeof query.player === 'string' && PLAYER_UUID_RE.test(query.player) ? query.player : null;
+    if (!isHost && playerUuid === null) {
       return reply.code(400).send({
         error: { code: 'INVALID_STREAM_CLIENT', message: 'Flux indisponible.' },
       });
@@ -95,6 +96,9 @@ export async function joinRoutes(
     });
     raw.flushHeaders();
     hub.clients.add(raw);
+    // E03 — the tag lets the hub address this phone personally (reveal `result`,
+    // podium `you`); host and untagged watchers get the aggregate payloads.
+    if (playerUuid !== null) hub.tagPlayer(raw, playerUuid);
     raw.write('retry: 1000\n\n');
     // E03 contract — a `game` snapshot is always sent first on (re)connect:
     // the source of truth every client reconciles from (AD-4 restart, drops).
@@ -106,6 +110,7 @@ export async function joinRoutes(
     if (lobby) hub.send(raw, hub.rosterChunk(lobby.id));
     req.raw.on('close', () => {
       hub.clients.delete(raw);
+      hub.untagPlayer(raw);
     });
   });
 

@@ -9,11 +9,14 @@ const PING_INTERVAL_MS = 25_000;
 /**
  * The one SSE hub (AD-3): every connected client — players and the host —
  * shares one set of hijacked raw responses. E02 pushes roster events, E03
- * pushes game events on the same connection. One chunk goes to every client:
- * personal payloads (reveal result, podium `you`) arrive with story 3.2.
+ * pushes game events on the same connection. `broadcast` sends one chunk to
+ * everyone; `broadcastEach` personalizes per connection (E03 reveal `result`,
+ * podium `you`), keyed by the player uuid the stream was opened with.
  */
 export function createStreamHub(db: Database) {
   const clients = new Set<ServerResponse>();
+  // raw response → player uuid (join.ts tags it after the uuid regex passes).
+  const players = new Map<ServerResponse, string>();
 
   const send = (raw: ServerResponse, chunk: string): void => {
     try {
@@ -29,6 +32,20 @@ export function createStreamHub(db: Database) {
   const broadcast = (chunk: string): void => {
     if (clients.size === 0) return;
     for (const raw of clients) send(raw, chunk);
+  };
+
+  /** One event, one payload per connection: `undefined` uuid = host or untagged watcher. */
+  const broadcastEach = (chunkFor: (playerUuid: string | undefined) => string): void => {
+    if (clients.size === 0) return;
+    for (const raw of clients) send(raw, chunkFor(players.get(raw)));
+  };
+
+  const tagPlayer = (raw: ServerResponse, playerUuid: string): void => {
+    players.set(raw, playerUuid);
+  };
+
+  const untagPlayer = (raw: ServerResponse): void => {
+    players.delete(raw);
   };
 
   const rosterChunk = (gameId: number): string => {
@@ -56,6 +73,7 @@ export function createStreamHub(db: Database) {
       }
     }
     clients.clear();
+    players.clear();
   };
 
   const ping = setInterval(() => {
@@ -63,7 +81,18 @@ export function createStreamHub(db: Database) {
   }, PING_INTERVAL_MS);
   ping.unref();
 
-  return { clients, send, event, broadcast, rosterChunk, broadcastRoster, close };
+  return {
+    clients,
+    send,
+    event,
+    broadcast,
+    broadcastEach,
+    tagPlayer,
+    untagPlayer,
+    rosterChunk,
+    broadcastRoster,
+    close,
+  };
 }
 
 export type StreamHub = ReturnType<typeof createStreamHub>;

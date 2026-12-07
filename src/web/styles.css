@@ -507,6 +507,114 @@ button.danger {
   height: 96px;
 }
 
+/* ── Play live (E03) — the paddle: calm, thumb-reach, tiles fill half the width. */
+
+.live-play {
+  position: relative;
+}
+
+.play-photo {
+  min-height: 180px;
+}
+
+.play-photo img,
+.play-photo .livit-logo {
+  min-height: 180px;
+}
+
+.play-photo img {
+  height: auto;
+}
+
+.play-photo .livit-logo {
+  width: 96px;
+  height: 96px;
+}
+
+.live-question {
+  font-size: 22px;
+  margin: 16px 0;
+}
+
+/* Answer tiles are buttons here: one tap locks (pressed scale 0.97, DESIGN.md),
+   the locked tile keeps its outline, the reveal floods the correct one. */
+.play-tiles .tile {
+  border: none;
+  border-radius: var(--radius-md);
+  padding: 16px;
+  font-size: 20px;
+  min-height: 88px;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.play-tiles .tile:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.play-tiles .tile.locked {
+  transform: scale(0.97);
+  outline: 4px solid var(--ink);
+}
+
+/* Small phone timer ring — display only, the server clock is the authority. */
+.timer-ring {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 56px;
+  height: 56px;
+  border: 4px solid var(--ink);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.timer-ring.orange {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+
+.answer-note {
+  color: var(--ink-secondary);
+  font-weight: 700;
+  margin: 12px 0 0;
+}
+
+.answer-note.ok,
+.result-banner.ok {
+  color: var(--success);
+}
+
+.result-banner {
+  margin: 12px 0 0;
+  padding: 16px 24px;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  text-align: center;
+  font-size: 28px;
+  font-weight: 800;
+}
+
+.result-banner.ko {
+  color: var(--danger);
+}
+
+.result-banner.miss {
+  color: var(--ink-secondary);
+}
+
+.end-rank {
+  font-size: 28px;
+  font-weight: 800;
+  margin: 8px 0;
+}
+
 /* ── Host surface (E03) — the projected stage: big type, disco-dark, no clutter.
    Read from 10 meters: if a size feels too big, it is still too small (DESIGN.md). */
 

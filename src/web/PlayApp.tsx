@@ -1,12 +1,55 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from './api.ts';
 import { getOrCreatePlayerUuid } from './identity.ts';
-import { AVATAR_COUNT, avatarUrl, type ParticipantView, type PlayerMe, type PreloadQuiz, type RosterEvent } from '../shared/types.ts';
+import {
+  AVATAR_COUNT,
+  avatarUrl,
+  type AnswerCountEvent,
+  type GameSnapshot,
+  type ParticipantView,
+  type PersonalResult,
+  type PlayerMe,
+  type PodiumEvent,
+  type PreloadQuestion,
+  type PreloadQuiz,
+  type QuestionOpenEvent,
+  type RevealEvent,
+  type RosterEvent,
+} from '../shared/types.ts';
 import { LivitLogo } from './LivitLogo.tsx';
 
+// Answer tiles pair color with a shape so color never carries meaning alone
+// (same set as the editor and the host stage).
+const SHAPES = ['◆', '●', '▲', '■'];
+
+/** French ordinal of an arrival position: 1er, 2e, 3e… */
+const ord = (position: number): string => (position === 1 ? '1er' : `${position}e`);
+
+const points = (score: number): string => `${score} pt${score > 1 ? 's' : ''}`;
+
 /**
- * The play surface (E02): /play is the join screen, /play/lobby the lobby —
- * one flow, no second screen (E02-REQ-03). French only, tutoiement (INV-6),
+ * The phone's state during a live question. `revealAt` is absent on a
+ * mid-question (re)connect — the `game` snapshot carries no window; the
+ * countdown is display only anyway (the server clock is the authority).
+ */
+interface LiveState {
+  index: number;
+  revealAt: string | null;
+  answered: number;
+  /** The optimistic one-way lock — a tap never un-answers (EXPERIENCE banned patterns). */
+  locked: number | null;
+  error: string | null;
+  revealed: boolean;
+  correct: number | null;
+  /** The personal reveal — null also covers a missed question (no `result` in the event). */
+  result: PersonalResult | null;
+}
+
+/**
+ * The play surface (E02 + E03's answer path): /play is the join screen, the
+ * lobby waits and preloads (INV-1), then every question, answer and personal
+ * reveal rides the one SSE stream (INV-2 — the only client-initiated call
+ * while a question is live is the answer POST). French only, tutoiement (INV-6),
  * 360–430px paddle (INV-7).
  */
 export function PlayApp(): ReactNode {
@@ -15,6 +58,13 @@ export function PlayApp(): ReactNode {
   const [quiz, setQuiz] = useState<PreloadQuiz | null>(null);
   const [me, setMe] = useState<ParticipantView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [players, setPlayers] = useState<RosterEvent['players']>([]);
+  const [live, setLive] = useState<LiveState | null>(null);
+  const [end, setEnd] = useState<{ rank: number | null } | null>(null);
+  // Synchronous guard: between the first tap and the re-render a second tap
+  // would still see `locked === null` — the ref makes one-tap-one-POST exact,
+  // scoped to the question it locked (a new question opens the taps again).
+  const submitting = useRef<{ questionId: number; choiceId: number } | null>(null);
 
   // E02-REQ-05 / E02-REQ-10 — restore first: a uuid the server knows skips the
   // join form entirely (nothing retyped) and lands back in the lobby. A 404
@@ -54,6 +104,114 @@ export function PlayApp(): ReactNode {
     void boot();
   }, [boot]);
 
+  // The one stream (AD-3), opened once seated: roster in the lobby, then the
+  // whole live loop. EventSource reconnects by itself; the server re-sends a
+  // `game` snapshot first on every (re)connect, which lands the phone back on
+  // the current state (drop recovery — S3 adds the overlay).
+  const seated = me !== null;
+  useEffect(() => {
+    if (!seated) return;
+    const source = new EventSource(`/api/stream?player=${uuid}`);
+    source.addEventListener('roster', (event) => {
+      setPlayers((JSON.parse((event as MessageEvent).data) as RosterEvent).players);
+    });
+    source.addEventListener('game', (event) => {
+      const snapshot = JSON.parse((event as MessageEvent).data) as GameSnapshot;
+      // Standings change nothing — the personal reveal stays up between questions.
+      if (snapshot.phase === 'question' || snapshot.phase === 'reveal') {
+        // Every (re)connect re-sends the snapshot: a stream blip mid-question
+        // must not unlock a locked tile or zero the count — keep the state the
+        // phone already holds for this question; only a fresh or different
+        // question rebuilds it.
+        setLive((current) =>
+          current && current.index === (snapshot.question_index ?? 1)
+            ? current
+            : {
+                index: snapshot.question_index ?? 1,
+                revealAt: null,
+                answered: 0,
+                locked: null,
+                error: null,
+                revealed: false,
+                correct: null,
+                result: null,
+              },
+        );
+        window.history.replaceState(null, '', '/play/live');
+      } else if (snapshot.phase === 'podium') {
+        setLive(null);
+        setEnd((current) => current ?? { rank: null });
+      } else if (snapshot.phase === 'lobby') {
+        setLive(null);
+        setEnd(null);
+        window.history.replaceState(null, '', '/play/lobby');
+      }
+    });
+    source.addEventListener('question_open', (event) => {
+      const open = JSON.parse((event as MessageEvent).data) as QuestionOpenEvent;
+      setEnd(null);
+      setLive({
+        index: open.index,
+        revealAt: open.reveal_at,
+        answered: 0,
+        locked: null,
+        error: null,
+        revealed: false,
+        correct: null,
+        result: null,
+      });
+      window.history.replaceState(null, '', '/play/live');
+    });
+    source.addEventListener('answer_count', (event) => {
+      const { answered } = JSON.parse((event as MessageEvent).data) as AnswerCountEvent;
+      setLive((current) => (current ? { ...current, answered } : current));
+    });
+    source.addEventListener('reveal', (event) => {
+      const reveal = JSON.parse((event as MessageEvent).data) as RevealEvent;
+      setLive((current) =>
+        current
+          ? { ...current, revealed: true, correct: reveal.correct_choice_id, result: reveal.result ?? null }
+          : current,
+      );
+    });
+    source.addEventListener('podium', (event) => {
+      const podium = JSON.parse((event as MessageEvent).data) as PodiumEvent;
+      setLive(null);
+      setEnd({ rank: podium.you?.rank ?? null });
+    });
+    return () => source.close();
+  }, [uuid, seated]);
+
+  // E03-REQ-07 — one tap locks optimistically and POSTs exactly once; a refusal
+  // unlocks with the server's French message (duplicate, late, foreign choice).
+  const answer = useCallback(
+    (questionId: number, choiceId: number) => {
+      if (submitting.current?.questionId === questionId) return;
+      submitting.current = { questionId, choiceId };
+      setLive((current) =>
+        current && current.locked === null && !current.revealed
+          ? { ...current, locked: choiceId, error: null }
+          : current,
+      );
+      void api('/api/answers', {
+        method: 'POST',
+        body: JSON.stringify({ player_uuid: uuid, question_id: questionId, choice_id: choiceId }),
+      }).catch((err) => {
+        submitting.current = null;
+        setLive((current) =>
+          current && current.locked === choiceId
+            ? {
+                ...current,
+                locked: null,
+                error: err instanceof Error ? err.message : 'Erreur inattendue.',
+              }
+            : current,
+        );
+      });
+    },
+    [uuid],
+  );
+
   if (state === 'checking') {
     return (
       <main className="page play stub">
@@ -72,7 +230,22 @@ export function PlayApp(): ReactNode {
     );
   }
   if (state === 'lobby' && me && quiz) {
-    return <Lobby uuid={uuid} me={me} quiz={quiz} />;
+    const question = live ? quiz.questions[live.index - 1] : undefined;
+    if (live && question) {
+      return (
+        <LiveQuestion
+          quiz={quiz}
+          question={question}
+          live={live}
+          total={players.length}
+          onAnswer={answer}
+        />
+      );
+    }
+    if (end) {
+      return <EndScreen rank={end.rank} />;
+    }
+    return <Lobby uuid={uuid} me={me} quiz={quiz} players={players} />;
   }
   return (
     <JoinScreen
@@ -184,24 +357,22 @@ function JoinScreen({
 }
 
 /**
- * The lobby (E02-REQ-06..09): roster fed by the SSE stream, INV-1 preload —
- * every question image (one retry each) plus all 12 avatars — then the ready
- * report. The badge is never faked by a timer.
+ * The lobby (E02-REQ-06..09): roster fed by the stream owner (PlayApp), INV-1
+ * preload — every question image (one retry each) plus all 12 avatars — then
+ * the ready report. The badge is never faked by a timer.
  */
-function Lobby({ uuid, me, quiz }: { uuid: string; me: ParticipantView; quiz: PreloadQuiz }): ReactNode {
-  const [players, setPlayers] = useState<RosterEvent['players']>([]);
+function Lobby({
+  uuid,
+  me,
+  quiz,
+  players,
+}: {
+  uuid: string;
+  me: ParticipantView;
+  quiz: PreloadQuiz;
+  players: RosterEvent['players'];
+}): ReactNode {
   const [myReady, setMyReady] = useState(me.ready);
-
-  useEffect(() => {
-    const source = new EventSource(`/api/stream?player=${uuid}`);
-    source.addEventListener('roster', (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as RosterEvent;
-      setPlayers(data.players);
-    });
-    // EventSource reconnects by itself (AD-3); the stream re-sends the roster
-    // on every connection, so nothing to replay here.
-    return () => source.close();
-  }, [uuid]);
 
   useEffect(() => {
     let cancelled = false;
@@ -266,6 +437,113 @@ function Lobby({ uuid, me, quiz }: { uuid: string; me: ParticipantView; quiz: Pr
           <p>En attente des joueurs…</p>
         </div>
       )}
+    </main>
+  );
+}
+
+/**
+ * The live question (E03): photo or LIVIT logo, text, the four neon tiles.
+ * One tap locks instantly with « Réponse enregistrée » (no confirm dialog, no
+ * resubmit); the reveal highlights the correct tile and shows the personal
+ * result — « 2e — 912 pts » — or « Pas de réponse — 0 pt ».
+ */
+function LiveQuestion({
+  quiz,
+  question,
+  live,
+  total,
+  onAnswer,
+}: {
+  quiz: PreloadQuiz;
+  question: PreloadQuestion;
+  live: LiveState;
+  total: number;
+  onAnswer: (questionId: number, choiceId: number) => void;
+}): ReactNode {
+  const [now, setNow] = useState(() => Date.now());
+  // The phone countdown is display only (E03-REQ-05): 250 ms tick like the
+  // host screen; absent on a mid-question reconnect (no revealAt in the snapshot).
+  useEffect(() => {
+    if (!live.revealAt || live.revealed) return;
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [live.revealAt, live.revealed]);
+
+  const remainingMs = live.revealAt && !live.revealed ? Date.parse(live.revealAt) - now : null;
+  const seconds = remainingMs === null ? null : Math.max(0, Math.ceil(remainingMs / 1000));
+  const countLabel =
+    total > 0
+      ? `${live.answered}/${total} ont répondu`
+      : `${live.answered} réponse${live.answered > 1 ? 's' : ''}`;
+  return (
+    <main className="page play live-play">
+      <header className="play-head">
+        <h1 className="wordmark">LIVIT</h1>
+        <p className="tagline">
+          Question {live.index} / {quiz.questions.length}
+        </p>
+      </header>
+      <div className="photo-frame play-photo">
+        {question.photo_url ? <img src={question.photo_url} alt="" /> : <LivitLogo />}
+      </div>
+      <p className="q-display live-question">{question.text}</p>
+      <div className="tiles play-tiles">
+        {question.choices.map((choice, i) => {
+          const isLocked = live.locked === choice.id;
+          const isCorrect = live.revealed && live.correct === choice.id;
+          const dimmed = live.revealed && live.correct !== null && !isCorrect;
+          return (
+            <button
+              key={choice.id}
+              type="button"
+              className={`tile tile-${i + 1}${isLocked ? ' locked' : ''}${isCorrect ? ' correct' : ''}${dimmed ? ' dim' : ''}`}
+              disabled={live.locked !== null || live.revealed}
+              onClick={() => onAnswer(question.id, choice.id)}
+            >
+              <span aria-hidden="true">{SHAPES[i]}</span>
+              <span>{choice.text}</span>
+            </button>
+          );
+        })}
+      </div>
+      {seconds !== null && (
+        <div
+          className={`timer-ring${seconds <= 5 ? ' orange' : ''}`}
+          role="timer"
+          aria-label={`Temps restant : ${seconds} secondes`}
+        >
+          {seconds}
+        </div>
+      )}
+      {live.error && (
+        <p className="error" role="alert">
+          {live.error}
+        </p>
+      )}
+      {live.revealed ? (
+        <div className={`result-banner ${live.result ? (live.result.correct ? 'ok' : 'ko') : 'miss'}`}>
+          {live.result
+            ? live.result.correct
+              ? `${ord(live.result.position)} — ${points(live.result.points)}`
+              : 'Raté — 0 pt'
+            : 'Pas de réponse — 0 pt'}
+        </div>
+      ) : live.locked !== null ? (
+        <p className="answer-note ok">Réponse enregistrée</p>
+      ) : (
+        <p className="answer-note">{countLabel}</p>
+      )}
+    </main>
+  );
+}
+
+/** End of quiz — the phone keeps its rank for the recap CTA (E04 owns the recap). */
+function EndScreen({ rank }: { rank: number | null }): ReactNode {
+  return (
+    <main className="page play stub">
+      <h1 className="wordmark">LIVIT</h1>
+      <p className="end-rank">{rank !== null ? `Tu es ${ord(rank)} !` : 'C’est fini !'}</p>
+      <p className="empty">Bravo à tous !</p>
     </main>
   );
 }

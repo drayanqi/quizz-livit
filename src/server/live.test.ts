@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { buildApp } from './app.ts';
 import {
   QUESTION_DURATION_MS,
+  type AnswerCountEvent,
   type GameSnapshot,
   type PodiumEvent,
   type PreloadQuiz,
@@ -19,6 +20,7 @@ import {
 const PASSWORD = 'mot-de-passe-soiree';
 const UUID_A = '3fa85f64-5717-45c2-b3fc-2c963f66afa6';
 const UUID_B = '6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b';
+const UUID_C = '08994f26-5b4a-4b9d-8a92-3a9c4f6b7c21';
 
 interface Ctx {
   app: Awaited<ReturnType<typeof buildApp>>;
@@ -82,6 +84,9 @@ const join = (app: Ctx['app'], uuid: string, name: string) =>
     payload: { player_uuid: uuid, name, avatar_id: 3 },
   });
 
+const answer = (app: Ctx['app'], body: Record<string, unknown>) =>
+  app.inject({ method: 'POST', url: '/api/answers', payload: body });
+
 /** The correct choice id of question `position` (the test knows the seed layout). */
 function correctChoiceAt(dir: string, position: number): number {
   const db = new Database(joinPath(dir, 'quizz.db'));
@@ -92,6 +97,43 @@ function correctChoiceAt(dir: string, position: number): number {
       )
       .get(position) as { id: number };
     return row.id;
+  } finally {
+    db.close();
+  }
+}
+
+/** Any choice of question `position` by its seed order (2/3/4 are the wrong ones). */
+function choiceAt(dir: string, questionPosition: number, choicePosition: number): number {
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    const row = db
+      .prepare(
+        'SELECT c.id FROM choice c JOIN question q ON q.id = c.question_id WHERE q.position = ? AND c.position = ?',
+      )
+      .get(questionPosition, choicePosition) as { id: number };
+    return row.id;
+  } finally {
+    db.close();
+  }
+}
+
+function answerRows(dir: string) {
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    return db
+      .prepare(
+        `SELECT question_id, participant_id, choice_id, answered_at, remaining_ms, points, position
+         FROM answer ORDER BY id`,
+      )
+      .all() as {
+      question_id: number;
+      participant_id: number;
+      choice_id: number;
+      answered_at: string;
+      remaining_ms: number;
+      points: number;
+      position: number;
+    }[];
   } finally {
     db.close();
   }
@@ -452,4 +494,362 @@ test('the host view carries the quiz content and the correct choice only once re
     assert.equal(revealed.correct_choice_id, correctChoiceAt(dir, 1));
     assert.ok(revealed.reveal_at, 'the timer source of truth rides the view');
   });
+});
+
+// ── Story 3.2 — the answer path (POST /api/answers, scoring, personal reveal) ──
+
+test('scoring follows the exact speed formula on the frozen server clock (E03-REQ-10, E03-REQ-13)', async (t) => {
+  // Only Date is mocked: the SSE reads and the `within` guard keep their real timers.
+  t.mock.timers.enable({ apis: ['Date'] });
+  const t0 = Date.now();
+  await withServer(async ({ app, base, dir }) => {
+    const quizId = seedQuiz(dir, 2);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    await join(app, UUID_B, 'Karim');
+    // Anaïs never answers: with two of three seats filled the reveal must NOT
+    // fire, so the rows can be inspected while the phase is still `question`.
+    await join(app, UUID_C, 'Anaïs');
+
+    const controller = new AbortController();
+    try {
+      const stream = await fetch(`${base}/api/stream?player=${UUID_B}`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const events = sseReader(stream.body!);
+      await within(nextEvent(events, 'game'), 1000); // connect snapshot (lobby)
+      await startGame(app, created.host_token);
+      await within(nextEvent(events, 'question_open'), 1000);
+
+      // Léa taps the correct tile 1 s in: 500 + round(500 × 14 000 / 15 000) = 967.
+      t.mock.timers.tick(1_000);
+      const fast = await answer(app, {
+        player_uuid: UUID_A,
+        question_id: quizFirstQuestionId(dir),
+        choice_id: correctChoiceAt(dir, 1),
+      });
+      assert.equal(fast.statusCode, 200);
+      const firstTick = await within(nextEvent(events, 'answer_count'), 1000);
+      assert.deepEqual(JSON.parse(firstTick.data) as AnswerCountEvent, { answered: 1 });
+
+      // Karim taps correct too, 14 s in: remaining 1 000 ms → 533. Arrival order = position.
+      t.mock.timers.tick(13_000);
+      const slow = await answer(app, {
+        player_uuid: UUID_B,
+        question_id: quizFirstQuestionId(dir),
+        choice_id: correctChoiceAt(dir, 1),
+      });
+      assert.equal(slow.statusCode, 200);
+      const secondTick = await within(nextEvent(events, 'answer_count'), 1000);
+      assert.deepEqual(JSON.parse(secondTick.data) as AnswerCountEvent, { answered: 2 });
+
+      // Every answer persisted with the server timestamp and remaining time,
+      // BEFORE any reveal — the phase is still `question` here (E03-REQ-17, AD-4).
+      const rows = answerRows(dir);
+      assert.equal(rows.length, 2);
+      assert.deepEqual(
+        rows.map((row) => ({ points: row.points, position: row.position, remaining_ms: row.remaining_ms })),
+        [
+          { points: 967, position: 1, remaining_ms: 14_000 },
+          { points: 533, position: 2, remaining_ms: 1_000 },
+        ],
+      );
+      assert.equal(rows[0].answered_at, new Date(t0 + 1_000).toISOString(), 'the server clock signed the answer');
+      assert.equal(rows[1].answered_at, new Date(t0 + 14_000).toISOString());
+      assert.equal(gameRow(dir).phase, 'question');
+    } finally {
+      // The hijacked request would deadlock app.close() — drop the stream first.
+      controller.abort();
+    }
+  });
+});
+
+/** The id of the first question (position 1) — the one start opens. */
+function quizFirstQuestionId(dir: string): number {
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    const row = db.prepare('SELECT id FROM question WHERE position = 1').get() as { id: number };
+    return row.id;
+  } finally {
+    db.close();
+  }
+}
+
+test('a duplicate answer is refused and the first stands (E03-REQ-08)', async () => {
+  await withApp(async ({ app, dir }) => {
+    const quizId = seedQuiz(dir, 1);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    // Two seats: one answered seat must not close the question (all-answered reveal).
+    await join(app, UUID_A, 'Léa');
+    await join(app, UUID_B, 'Karim');
+    await startGame(app, created.host_token);
+
+    const first = await answer(app, {
+      player_uuid: UUID_A,
+      question_id: quizFirstQuestionId(dir),
+      choice_id: correctChoiceAt(dir, 1),
+    });
+    assert.equal(first.statusCode, 200);
+
+    const second = await answer(app, {
+      player_uuid: UUID_A,
+      question_id: quizFirstQuestionId(dir),
+      choice_id: choiceAt(dir, 1, 2),
+    });
+    assert.equal(second.statusCode, 409);
+    assert.equal(second.json().error.code, 'ALREADY_ANSWERED');
+    assert.match(second.json().error.message, /déjà répondu/);
+
+    const rows = answerRows(dir);
+    assert.equal(rows.length, 1, 'the first answer stands — no second row');
+    assert.equal(rows[0].choice_id, correctChoiceAt(dir, 1));
+  });
+});
+
+test('a late answer is refused with no row; the window end is the deadline (E03-REQ-09)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  await withApp(async ({ app, dir }) => {
+    const quizId = seedQuiz(dir, 1);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    await startGame(app, created.host_token);
+
+    t.mock.timers.tick(QUESTION_DURATION_MS + 1);
+    const late = await answer(app, {
+      player_uuid: UUID_A,
+      question_id: quizFirstQuestionId(dir),
+      choice_id: correctChoiceAt(dir, 1),
+    });
+    assert.equal(late.statusCode, 409);
+    assert.equal(late.json().error.code, 'QUESTION_CLOSED');
+    assert.match(late.json().error.message, /Trop tard/);
+    assert.equal(answerRows(dir).length, 0, 'a miss writes no answer row');
+
+    // Once the machine moved on, the question is simply no longer open.
+    await advance(app, created.host_token);
+    const closed = await answer(app, {
+      player_uuid: UUID_A,
+      question_id: quizFirstQuestionId(dir),
+      choice_id: correctChoiceAt(dir, 1),
+    });
+    assert.equal(closed.statusCode, 409);
+    assert.equal(closed.json().error.code, 'INVALID_STATE');
+    assert.equal(answerRows(dir).length, 0);
+  });
+});
+
+test('the answer route is auth-free but identity-keyed and validates the choice (INV-3, INV-5)', async () => {
+  await withApp(async ({ app, dir }) => {
+    const quizId = seedQuiz(dir, 2);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+
+    // Still in lobby — nothing to answer yet.
+    const early = await answer(app, {
+      player_uuid: UUID_A,
+      question_id: quizFirstQuestionId(dir),
+      choice_id: correctChoiceAt(dir, 1),
+    });
+    assert.equal(early.statusCode, 409);
+    assert.equal(early.json().error.code, 'INVALID_STATE');
+
+    await startGame(app, created.host_token);
+    const questionId = quizFirstQuestionId(dir);
+    const cases: { body: Record<string, unknown>; status: number; code: string }[] = [
+      { body: { player_uuid: 'not-a-uuid', question_id: questionId, choice_id: 1 }, status: 400, code: 'INVALID_UUID' },
+      { body: { player_uuid: UUID_A, question_id: questionId }, status: 400, code: 'INVALID_ANSWER' },
+      { body: { player_uuid: UUID_A, question_id: questionId, choice_id: '1' }, status: 400, code: 'INVALID_ANSWER' },
+      { body: { player_uuid: UUID_B, question_id: questionId, choice_id: correctChoiceAt(dir, 1) }, status: 404, code: 'NOT_FOUND' },
+      // A choice of question 2 does not belong to the open question 1 (INV-3).
+      { body: { player_uuid: UUID_A, question_id: questionId, choice_id: correctChoiceAt(dir, 2) }, status: 400, code: 'INVALID_CHOICE' },
+    ];
+    for (const { body, status, code } of cases) {
+      const res = await answer(app, body);
+      assert.equal(res.statusCode, status, JSON.stringify(body));
+      assert.equal(res.json().error.code, code);
+      assert.match(res.json().error.message, /\S/, 'the refusal is French and spelled out');
+    }
+    assert.equal(answerRows(dir).length, 0, 'no refused body wrote a row');
+  });
+});
+
+test('the reveal fires by itself once every joined player has answered, with personal results (E03-REQ-11 rule, E03-REQ-12)', async () => {
+  await withServer(async ({ app, base, dir }) => {
+    const quizId = seedQuiz(dir, 2);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    await join(app, UUID_B, 'Karim');
+
+    const controller = new AbortController();
+    const controllerB = new AbortController();
+    try {
+      const hostStream = await fetch(`${base}/api/stream?role=host`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const playerStream = await fetch(`${base}/api/stream?player=${UUID_B}`, {
+        signal: controllerB.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const hostEvents = sseReader(hostStream.body!);
+      const playerEvents = sseReader(playerStream.body!);
+      await within(nextEvent(hostEvents, 'game'), 1000);
+      await within(nextEvent(playerEvents, 'game'), 1000);
+      await startGame(app, created.host_token);
+      await within(nextEvent(hostEvents, 'question_open'), 1000);
+      await within(nextEvent(playerEvents, 'question_open'), 1000);
+
+      // Léa answers first — one of two joined players, so no reveal yet.
+      await answer(app, {
+        player_uuid: UUID_A,
+        question_id: quizFirstQuestionId(dir),
+        choice_id: correctChoiceAt(dir, 1),
+      });
+      const firstTick = await within(nextEvent(playerEvents, 'answer_count'), 1000);
+      assert.deepEqual(JSON.parse(firstTick.data) as AnswerCountEvent, { answered: 1 });
+
+      // Karim's wrong answer completes the room: the server reveals at once,
+      // with no host advance (E03-REQ-11's all-answered rule).
+      await answer(app, {
+        player_uuid: UUID_B,
+        question_id: quizFirstQuestionId(dir),
+        choice_id: choiceAt(dir, 1, 2),
+      });
+      const secondTick = await within(nextEvent(playerEvents, 'answer_count'), 1000);
+      assert.deepEqual(JSON.parse(secondTick.data) as AnswerCountEvent, { answered: 2 });
+
+      const personal = await within(nextEvent(playerEvents, 'reveal'), 1000);
+      const personalData = JSON.parse(personal.data) as RevealEvent;
+      assert.deepEqual(personalData.result, {
+        choice_id: choiceAt(dir, 1, 2),
+        correct: false,
+        points: 0,
+        position: 2,
+      });
+
+      const aggregate = await within(nextEvent(hostEvents, 'reveal'), 1000);
+      const aggregateData = JSON.parse(aggregate.data) as RevealEvent;
+      assert.equal('result' in aggregateData, false, 'the host connection gets the aggregate only');
+      assert.deepEqual(
+        { index: aggregateData.index, correct_choice_id: aggregateData.correct_choice_id },
+        { index: 1, correct_choice_id: correctChoiceAt(dir, 1) },
+      );
+      assert.equal(gameRow(dir).phase, 'reveal', 'the machine moved without any host advance');
+    } finally {
+      // The hijacked requests would deadlock app.close() — drop the streams first.
+      controller.abort();
+      controllerB.abort();
+    }
+  });
+});
+
+test('a missed question leaves no result and scores 0 — the honest path (E03-REQ-09, E03-REQ-12)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  await withServer(async ({ app, base, dir }) => {
+    const quizId = seedQuiz(dir, 2);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    await join(app, UUID_B, 'Karim');
+
+    const controller = new AbortController();
+    try {
+      // Karim's phone is on the stream but he never taps.
+      const playerStream = await fetch(`${base}/api/stream?player=${UUID_B}`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const events = sseReader(playerStream.body!);
+      await within(nextEvent(events, 'game'), 1000);
+      await startGame(app, created.host_token);
+      await within(nextEvent(events, 'question_open'), 1000);
+
+      t.mock.timers.tick(1_000);
+      await answer(app, {
+        player_uuid: UUID_A,
+        question_id: quizFirstQuestionId(dir),
+        choice_id: correctChoiceAt(dir, 1),
+      });
+
+      // One of two answered — the host advance (window-end fallback) reveals.
+      await advance(app, created.host_token);
+      const reveal = await within(nextEvent(events, 'reveal'), 1000);
+      const data = JSON.parse(reveal.data) as RevealEvent;
+      assert.equal('result' in data, false, 'no answer row — no personal result');
+      assert.deepEqual(
+        { index: data.index, correct_choice_id: data.correct_choice_id },
+        { index: 1, correct_choice_id: correctChoiceAt(dir, 1) },
+      );
+
+      await advance(app, created.host_token);
+      const standings = await within(nextEvent(events, 'standings'), 1000);
+      assert.deepEqual(
+        (JSON.parse(standings.data) as StandingsEvent).ranking.map((p) => ({ name: p.name, score: p.score })),
+        [
+          { name: 'Léa', score: 967 },
+          { name: 'Karim', score: 0 },
+        ],
+        'the missed question scores 0, the answered one its speed points',
+      );
+    } finally {
+      controller.abort();
+    }
+  });
+});
+
+test('answers recorded before the reveal survive a restart and score right (E03-REQ-17, AD-4)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const dir = tempDir('quizz-livit-answers-restart-');
+  const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  try {
+    const quizId = seedQuiz(dir, 2);
+    const created = (await createGame(appA, quizId)).json() as { host_token: string };
+    await join(appA, UUID_A, 'Léa');
+    await join(appA, UUID_B, 'Karim');
+    // Anaïs stays silent: two of three answered must not trigger the reveal,
+    // so the kill lands while the question is still open.
+    await join(appA, UUID_C, 'Anaïs');
+    await startGame(appA, created.host_token);
+
+    t.mock.timers.tick(1_000);
+    await answer(appA, { player_uuid: UUID_A, question_id: quizFirstQuestionId(dir), choice_id: correctChoiceAt(dir, 1) });
+    await answer(appA, { player_uuid: UUID_B, question_id: quizFirstQuestionId(dir), choice_id: choiceAt(dir, 1, 2) });
+
+    // The kill happens BEFORE the reveal — the rows must already be in SQLite.
+    const rows = answerRows(dir);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(
+      rows.map((row) => ({ points: row.points, position: row.position })),
+      [
+        { points: 967, position: 1 },
+        { points: 0, position: 2 },
+      ],
+    );
+    assert.equal(gameRow(dir).phase, 'question');
+  } finally {
+    await appA.close();
+  }
+
+  // — the app process restarts on the same SQLite dir —
+  const appB = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  try {
+    // The host token persisted with the game row — the machine knows its host.
+    const step = await advance(appB, gameRow(dir).host_token);
+    assert.equal(step.statusCode, 200, 'the evening continues where it stopped');
+    assert.equal(gameRow(dir).phase, 'reveal');
+
+    const view = (await appB.inject({ method: 'GET', url: '/api/host/game' })).json() as GameSnapshot;
+    assert.deepEqual(
+      view.scores.map((row) => ({ name: row.name, score: row.score })),
+      [
+        { name: 'Léa', score: 967 },
+        { name: 'Karim', score: 0 },
+        { name: 'Anaïs', score: 0 },
+      ],
+      'the reveal computed the persisted answers',
+    );
+  } finally {
+    await appB.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

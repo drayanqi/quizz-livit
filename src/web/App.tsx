@@ -25,7 +25,7 @@ function usePathNav(): { path: string; go: (to: string) => void } {
 
 export function App(): ReactNode {
   const { path, go } = usePathNav();
-  if (path === '/play' || path === '/play/lobby') {
+  if (path === '/play' || path === '/play/lobby' || path === '/play/live') {
     return <PlayApp />;
   }
   if (path === '/host') {

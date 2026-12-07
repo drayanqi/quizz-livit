@@ -130,10 +130,25 @@ export interface QuestionOpenEvent {
   reveal_at: string;
 }
 
-/** `reveal` — the single correct choice (INV-3); the personal `result` rides with story 3.2. */
+/** `reveal` — the single correct choice (INV-3) plus the caller's personal result. */
 export interface RevealEvent {
   index: number;
   correct_choice_id: number;
+  /** Personal per player connection (contract: `result?`) — absent for the host and for a missed question. */
+  result?: PersonalResult;
+}
+
+/** The answering player's own outcome at the reveal (E03-REQ-12, contract `reveal.result`). */
+export interface PersonalResult {
+  choice_id: number;
+  correct: boolean;
+  points: number;
+  position: number;
+}
+
+/** `answer_count` — the tick during a live question (E03-REQ-13, INV-2: it rides the open stream). */
+export interface AnswerCountEvent {
+  answered: number;
 }
 
 /** `standings` — the full ranking, between questions. */
@@ -141,9 +156,11 @@ export interface StandingsEvent {
   ranking: ScoreRow[];
 }
 
-/** `podium` — end of quiz; the per-phone `you` rank rides with story 3.2. */
+/** `podium` — end of quiz; the per-phone rank keeps feeding the recap CTA (E04). */
 export interface PodiumEvent {
   top3: ScoreRow[];
+  /** Personal per player connection (contract: `you`) — absent for the host. */
+  you?: { rank: number };
 }
 
 /** GET /api/host/game — everything the projected host screen renders. Public read. */
@@ -167,4 +184,11 @@ export interface HostQuizOption {
 export interface HostGameCreated {
   game_id: number;
   host_token: string;
+}
+
+/** POST /api/answers body (E03 contract post_endpoints) — the live question's one allowed call. */
+export interface AnswerPayload {
+  player_uuid: string;
+  question_id: number;
+  choice_id: number;
 }
