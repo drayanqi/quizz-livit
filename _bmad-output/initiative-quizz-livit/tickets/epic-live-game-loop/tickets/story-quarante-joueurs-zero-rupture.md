@@ -59,3 +59,4 @@ Verify: Kill the process during question 7 — the game comes back and a past-du
 - Decision: 2026-12-07 (at Hugo's delegation) — the 40-client load check runs with headless browser clients before the Wednesday rehearsal; the measured rehearsal itself stays the manual observation the OKR names (spine: no telemetry).
 - Assumption: EventSource auto-reconnect plus the `game` snapshot on connect carries the whole drop recovery; no manual retry button (EXPERIENCE reconnect overlay).
 - Assumption: SQLite WAL absorbs the 40-client write load without tuning; revisited only if the rehearsal shows otherwise (spine: 40 players is trivial write load).
+- Status: 2026-12-07 — built by bmad-build-auto, merged via commit d7b74acead71d64736198888ebc6fe097bc91a20.
