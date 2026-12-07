@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { Question, Quiz } from '../shared/types.ts';
+import type { HostGameCreated, Question, Quiz } from '../shared/types.ts';
 import { api } from './api.ts';
-import { HostApp } from './HostApp.tsx';
+import { HostApp, TOKEN_KEY } from './HostApp.tsx';
 import { LivitLogo } from './LivitLogo.tsx';
 import { PlayApp } from './PlayApp.tsx';
 import { RecapApp } from './RecapApp.tsx';
@@ -271,6 +271,18 @@ function QuizList({
       await refresh();
     });
 
+  // « Jouer » = create the game here and hand this tab the host command,
+  // then project /host in the same tab (the token survives the navigation).
+  const play = (quiz: Quiz) =>
+    void run(async () => {
+      const created = await api<HostGameCreated>('/api/host/game', {
+        method: 'POST',
+        body: JSON.stringify({ quiz_id: quiz.id }),
+      });
+      sessionStorage.setItem(TOKEN_KEY, created.host_token);
+      go('/host');
+    });
+
   return (
     <main className="page">
       <h1>Mes quiz</h1>
@@ -332,6 +344,16 @@ function QuizList({
                     {quiz.name}
                   </a>
                   <span className="quiz-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      title="Lancer ce quiz"
+                      aria-label={`Lancer ${quiz.name}`}
+                      disabled={busy}
+                      onClick={() => play(quiz)}
+                    >
+                      Jouer
+                    </button>
                     <button
                       type="button"
                       title="Renommer"
