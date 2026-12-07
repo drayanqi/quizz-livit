@@ -230,6 +230,7 @@ export function HostApp(): ReactNode {
             Enchaîner
           </button>
         )}
+        <p className="credit">Avatars : Fun Emoji par Davis Uche — CC BY 4.0</p>
       </footer>
       {error && (
         <p className="error stage-error" role="alert">

@@ -232,7 +232,7 @@ test('invalid names, avatars and uuids get the JSON envelope (E02 contract rules
       { body: { player_uuid: UUID, name: '', avatar_id: 3 }, code: 'INVALID_NAME' },
       { body: { player_uuid: UUID, name: 'x'.repeat(21), avatar_id: 3 }, code: 'INVALID_NAME' },
       { body: { player_uuid: UUID, name: 'Léa', avatar_id: 0 }, code: 'INVALID_AVATAR' },
-      { body: { player_uuid: UUID, name: 'Léa', avatar_id: 13 }, code: 'INVALID_AVATAR' },
+      { body: { player_uuid: UUID, name: 'Léa', avatar_id: AVATAR_COUNT + 1 }, code: 'INVALID_AVATAR' },
       { body: { player_uuid: UUID, name: 'Léa', avatar_id: '3' }, code: 'INVALID_AVATAR' },
     ];
     for (const { body, code } of cases) {
@@ -364,16 +364,16 @@ test('after a simulated drop the returning client restores with no duplicate row
   });
 });
 
-test('the avatar set is exactly the 12 contracted SVGs (E02-REQ-04)', () => {
+test('the avatar set is exactly the 24 contracted SVGs (E02-REQ-04)', () => {
   const avatars = joinPath(dirname(fileURLToPath(import.meta.url)), '../../public/avatars');
   const files = readdirSync(avatars).filter((f) => f.endsWith('.svg')).sort();
   assert.deepEqual(
     files,
-    Array.from({ length: 12 }, (_, i) => `a${String(i + 1).padStart(2, '0')}.svg`),
+    Array.from({ length: AVATAR_COUNT }, (_, i) => `a${String(i + 1).padStart(2, '0')}.svg`),
   );
-  assert.equal(AVATAR_COUNT, 12);
+  assert.equal(AVATAR_COUNT, 24);
   assert.equal(avatarUrl(3), '/avatars/a03.svg');
-  assert.equal(avatarUrl(12), '/avatars/a12.svg');
+  assert.equal(avatarUrl(24), '/avatars/a24.svg');
 });
 
 /**

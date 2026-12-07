@@ -171,3 +171,48 @@ test('a browser refresh on the API list path lands on the SPA view, API clients 
     assert.deepEqual(api.json(), []);
   });
 });
+
+test('the logs hatch: client intake, public pull, discreet broom (evening diagnostics)', async () => {
+  await withApp(async ({ app }) => {
+    // No session, no problem — the hatch is deliberately public.
+    const beacon = await app.inject({
+      method: 'POST',
+      url: '/api/client-logs',
+      payload: { lines: ['network fail /api/join'] },
+    });
+    assert.equal(beacon.statusCode, 200);
+
+    const pulled = await app.inject({ method: 'GET', url: '/admin/logs' });
+    assert.equal(pulled.statusCode, 200);
+    assert.ok(
+      pulled.json().lines.some((line: string) => line.includes('client network fail /api/join')),
+      'the client line reaches the ring buffer',
+    );
+
+    // Junk is refused, oversize/flood is capped — the hatch is not a spam vector.
+    const junk = await app.inject({ method: 'POST', url: '/api/client-logs', payload: { lines: 'nope' } });
+    assert.equal(junk.statusCode, 400);
+    const flood = await app.inject({
+      method: 'POST',
+      url: '/api/client-logs',
+      payload: { lines: Array.from({ length: 50 }, (_, i) => `spam ${i}`) },
+    });
+    assert.equal(flood.statusCode, 200);
+    const after = await app.inject({ method: 'GET', url: '/admin/logs' });
+    const spamLines = after.json().lines.filter((line: string) => line.includes('spam'));
+    assert.ok(spamLines.length <= 20, 'at most 20 client lines per beacon');
+
+    // The broom empties the buffer; the marker stays — request lines logged
+    // after it are expected, what must be gone is everything before.
+    const broom = await app.inject({ method: 'DELETE', url: '/admin/logs' });
+    assert.equal(broom.statusCode, 200);
+    const cleared = await app.inject({ method: 'GET', url: '/admin/logs' });
+    const lines = cleared.json().lines as string[];
+    assert.equal(lines.some((line) => line.includes('client network fail')), false, 'pre-clear lines are gone');
+    assert.equal(lines.some((line) => line.includes('spam')), false);
+    assert.ok(lines.some((line) => line.includes('logs cleared')), 'one marker line remains');
+
+    // The password never reaches a line, whatever happened above.
+    assert.equal(JSON.stringify(lines).includes(PASSWORD), false);
+  });
+});

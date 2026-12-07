@@ -46,12 +46,6 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.addHook('onResponse', async (request, reply) => {
     logInfo(`${request.method} ${request.url} -> ${reply.statusCode}`, `${Math.round(reply.elapsedTime)}ms`);
   });
-  // Thrown errors keep the default envelope (reply.send(err) delegates to
-  // Fastify's default handler) — but they land in the ring buffer with a stack.
-  app.setErrorHandler((err, request, reply) => {
-    logError(`${request.method} ${request.url} handler error`, err);
-    reply.send(err);
-  });
   const webDist = opts.webDist === undefined ? WEB_DIST_DEFAULT : opts.webDist;
 
   await app.register(cookie);
@@ -100,12 +94,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
   });
 
-  // Spine convention: JSON envelope on every non-2xx API response.
-  app.setErrorHandler((rawError, _req, reply) => {
+  // Spine convention: JSON envelope on every non-2xx API response — and every
+  // error lands in the ring buffer with its stack.
+  app.setErrorHandler((rawError, request, reply) => {
     const err = rawError as FastifyError;
     const status = err.statusCode ?? 500;
     const message =
       status >= 500 ? 'Erreur inattendue.' : err.message || 'Requête invalide.';
+    logError(`${request.method} ${request.url} handler error`, rawError);
     return reply.code(status).send({
       error: {
         code: status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST',

@@ -407,6 +407,20 @@ function QuizList({
           onCancel={() => setDeleting(null)}
         />
       )}
+      <p className="logs-foot">
+        <button
+          type="button"
+          className="logs-btn"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await api('/admin/logs', { method: 'DELETE' });
+            })
+          }
+        >
+          nettoyer les logs (hugo)
+        </button>
+      </p>
     </main>
   );
 }

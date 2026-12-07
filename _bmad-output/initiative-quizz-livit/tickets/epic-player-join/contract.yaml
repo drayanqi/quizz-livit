@@ -11,9 +11,9 @@ identity:
   accepted_loss: "changing phone or clearing the browser loses identity and score — accepted for one evening (forge weak point)"
 
 avatars:
-  set: "exactly 12 cartoonish SVG avatars, a01..a12 — locally authored for this project, license-clean by construction (Decision 2026-12-07 at Hugo's delegation: no downloaded assets, settles the initiative's avatar-licensing assumption)"
-  serving: "static files in the SPA bundle at /avatars/a01.svg..a12.svg; referenced by index, never stored as blobs"
-  avatar_id: "integer 1..12 on the participant row"
+  set: "exactly 24 avatars, a01..a24 — DiceBear's Fun Emoji set by Davis Uche, pre-rendered by scripts/generate-avatars.ts (Decision 2026-12-07, Hugo's pick; supersedes the same-day 'locally authored, no downloaded assets' decision. CC BY 4.0: attribution in public/avatars/CREDITS.md + the /host footer)"
+  serving: "static files in the SPA bundle at /avatars/a01.svg..a24.svg; referenced by index, never stored as blobs"
+  avatar_id: "integer 1..24 on the participant row"
 
 schema:
   game:                                    # minimal columns created by E02 so joins have something to join; E03 extends and drives it (see epic-live-game-loop/contract.yaml)
@@ -26,7 +26,7 @@ schema:
     game_id: integer not null, foreign key -> game.id
     player_uuid: text (UUIDv4) not null
     name: text not null                    # 1..20 characters, typed once
-    avatar_id: integer not null            # 1..12
+    avatar_id: integer not null            # 1..24
     ready: integer (boolean) default 0     # set only by the ready report (INV-1) — never faked by a timer (EXPERIENCE)
     joined_at: text (ISO-8601 UTC)
     unique: (game_id, player_uuid)

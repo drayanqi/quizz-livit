@@ -51,3 +51,8 @@ export function logError(message: string, err?: unknown): void {
 export function recentLogLines(): string[] {
   return [...lines];
 }
+
+/** The admin UI's broom: empty the ring buffer (one marker line stays). */
+export function clearLogLines(): void {
+  lines.length = 0;
+}

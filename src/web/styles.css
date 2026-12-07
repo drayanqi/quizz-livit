@@ -160,6 +160,25 @@ a {
   gap: 4px;
 }
 
+/* The discreet logs broom — parked at the very bottom of the admin list. */
+.logs-foot {
+  margin-top: 48px;
+  display: flex;
+  justify-content: center;
+}
+
+.logs-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  opacity: 0.4;
+}
+
+.logs-btn:hover,
+.logs-btn:focus-visible {
+  opacity: 1;
+}
+
 .quiz-actions button {
   min-height: 40px;
   padding: 0 12px;
@@ -440,11 +459,20 @@ button.danger {
   display: block;
   width: 100%;
   height: auto;
-  border-radius: 50%;
+  border-radius: 24%;
 }
 
 .avatar-choice.on {
   outline: 3px solid var(--magenta);
+}
+
+/* CC BY 4.0 attribution for the DiceBear Fun Emoji avatars (public/avatars/CREDITS.md). */
+.credit {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  opacity: 0.7;
+  margin: 0;
+  text-align: center;
 }
 
 /* Roster row (DESIGN.md): avatar chip + name + state badge. */
@@ -474,8 +502,25 @@ button.danger {
 .avatar-chip {
   width: 48px;
   height: 48px;
-  border-radius: 50%;
+  border-radius: 24%;
   flex-shrink: 0;
+}
+
+/* End screen (E04-REQ-04): the player's own emoji + name above the rank. */
+.end-identity {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+}
+.end-identity .avatar-chip {
+  width: 56px;
+  height: 56px;
+}
+.end-identity .name {
+  font-size: 20px;
+  font-weight: 700;
 }
 
 /* Ready badge: grey « En attente… », then green « Prêt » (INV-1, never faked). */

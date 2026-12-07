@@ -10,6 +10,14 @@ export async function api<T>(input: string, init?: RequestInit): Promise<T> {
       ...init,
     });
   } catch {
+    // The failure itself must leave a trace: beacon it (best-effort — the
+    // server being unreachable is exactly why we are here, so this often
+    // no-ops; when only the app blipped, the ring buffer keeps the story).
+    void fetch('/api/client-logs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ lines: [`network fail ${input}`] }),
+    }).catch(() => {});
     // A network failure must stay French on player screens (INV-6), never the
     // browser's native « Failed to fetch ».
     throw new Error('Impossible de joindre le serveur. Réessaie !');
