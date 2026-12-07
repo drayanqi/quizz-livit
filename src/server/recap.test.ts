@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import Database from 'better-sqlite3';
 import { buildApp } from './app.ts';
-import type { GameSnapshot, PodiumEvent, RecapPayload, RecapQuestion } from '../shared/types.ts';
+import type { GameSnapshot, PodiumEvent, RecapPayload, RecapQuestion, RecapStandingRow } from '../shared/types.ts';
 
 const PASSWORD = 'mot-de-passe-soiree';
 const UUID_A = '3fa85f64-5717-45c2-b3fc-2c963f66afa6';
@@ -265,12 +265,18 @@ const payloadOf = (
   rank: number,
   score: number,
   questions: RecapQuestion[],
+  standings: RecapStandingRow[],
 ): RecapPayload => ({
   quiz: { id: quizId, name: 'Quiz de la soirée' },
   rank,
   score,
   questions,
+  standings,
 });
+
+/** The « classement complet » — everyone in this suite joins with avatar 3. */
+const standingsOf = (...rows: { name: string; score: number }[]): RecapStandingRow[] =>
+  rows.map((row, index) => ({ rank: index + 1, ...row, avatar_id: 3 }));
 
 /**
  * The whole matrix on one scripted 3-question game, 3 players, mocked Date:
@@ -335,7 +341,11 @@ test('the recap replays the played game question by question, read-only and rest
       hit(questionIds, 0, correctIds[0], true, 1, 967),
       miss(questionIds, 1),
       miss(questionIds, 2),
-    ]));
+    ], standingsOf(
+      { name: 'Léa', score: 967 },
+      { name: 'Karim', score: 533 },
+      { name: 'Anaïs', score: 0 },
+    )));
     assert.deepEqual(
       { answers: answerRows(dir), game: gameRow(dir) },
       midBefore,
@@ -380,7 +390,11 @@ test('the recap replays the played game question by question, read-only and rest
       hit(questionIds, 0, correctIds[0], true, 1, 967),
       hit(questionIds, 1, wrongIds[1], false, null, 0),
       miss(questionIds, 2),
-    ]));
+    ], standingsOf(
+      { name: 'Karim', score: 1500 },
+      { name: 'Léa', score: 967 },
+      { name: 'Anaïs', score: 0 },
+    )));
 
     const karim = await recap(appA, UUID_B);
     assert.equal(karim.statusCode, 200);
@@ -388,7 +402,11 @@ test('the recap replays the played game question by question, read-only and rest
       hit(questionIds, 0, correctIds[0], true, 2, 533),
       hit(questionIds, 1, correctIds[1], true, 1, 967),
       miss(questionIds, 2),
-    ]));
+    ], standingsOf(
+      { name: 'Karim', score: 1500 },
+      { name: 'Léa', score: 967 },
+      { name: 'Anaïs', score: 0 },
+    )));
 
     const anais = await recap(appA, UUID_C);
     assert.equal(anais.statusCode, 200);
@@ -396,7 +414,11 @@ test('the recap replays the played game question by question, read-only and rest
       hit(questionIds, 0, wrongIds[0], false, null, 0),
       miss(questionIds, 1),
       miss(questionIds, 2),
-    ]));
+    ], standingsOf(
+      { name: 'Karim', score: 1500 },
+      { name: 'Léa', score: 967 },
+      { name: 'Anaïs', score: 0 },
+    )));
 
     // INV-5 — a well-formed uuid that never joined: 404, French envelope.
     const unknown = await recap(appA, UUID_D);
@@ -586,6 +608,7 @@ test('the recap follows the latest played game, rank equal to its podium push (E
           points: 967,
         },
       ],
+      standings: [{ rank: 1, name: 'Léa', avatar_id: 3, score: 967 }],
     } satisfies RecapPayload);
 
     // Game 2 — same uuid re-joins with Anaïs; Léa is wrong and slow, Anaïs
@@ -647,6 +670,10 @@ test('the recap follows the latest played game, rank equal to its podium push (E
             position_rank: null,
             points: 0,
           },
+        ],
+        standings: [
+          { rank: 1, name: 'Anaïs', avatar_id: 3, score: 933 },
+          { rank: 2, name: 'Léa', avatar_id: 3, score: 0 },
         ],
       } satisfies RecapPayload);
 

@@ -49,13 +49,22 @@ export async function recapRoutes(
     // math so the two cannot drift silently.
     const ranking = db
       .prepare(
-        `SELECT p.player_uuid,
+        `SELECT p.player_uuid, p.name, p.avatar_id,
                 COALESCE((SELECT SUM(a.points) FROM answer a WHERE a.participant_id = p.id), 0) AS score
          FROM participant p WHERE p.game_id = ?
          ORDER BY score DESC, p.joined_at, p.id`,
       )
-      .all(seat.game_id) as { player_uuid: string; score: number }[];
+      .all(seat.game_id) as
+      { player_uuid: string; name: string; avatar_id: number; score: number }[];
     const rank = ranking.findIndex((row) => row.player_uuid === playerUuid) + 1;
+    // The « classement complet » (Hugo, 2026-12-07): everyone, best first —
+    // the ranking is already computed, this is just its public shape.
+    const standings = ranking.map((row, index) => ({
+      rank: index + 1,
+      name: row.name,
+      avatar_id: row.avatar_id,
+      score: row.score,
+    }));
     // Every question of the quiz in position order, LEFT JOINed to the
     // player's answer: a miss is no row (E03 wrote none), i.e. answered false,
     // the null trio and 0 points — nothing is written at recap time.
@@ -103,6 +112,7 @@ export async function recapRoutes(
       rank,
       score: ranking[rank - 1]?.score ?? 0,
       questions,
+      standings,
     };
     return payload;
   });

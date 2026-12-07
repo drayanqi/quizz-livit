@@ -15,6 +15,9 @@ export function openDb(dataDir: string): Database.Database {
   // FULL: every commit fsyncs. Write load is 40 answers per 15 s — trivial —
   // and a container recreate (SIGKILL) must never lose committed content.
   db.pragma('synchronous = FULL');
+  // Two processes can legitimately share the volume for a moment (a backup,
+  // a mis-timed deploy) — wait out the lock instead of erroring the answer.
+  db.pragma('busy_timeout = 5000');
   db.pragma('foreign_keys = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS quiz (

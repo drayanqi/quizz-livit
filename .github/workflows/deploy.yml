@@ -12,6 +12,13 @@ on:
   push:
     branches: [main]
 
+# Rapid-fire pushes raced two `docker compose` invocations on the VPS: a
+# container-name conflict and a "database is locked" failed a green commit's
+# deploy. Serialize: later runs queue until the earlier deploy is done.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 permissions:
   contents: read
   packages: write

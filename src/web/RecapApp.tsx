@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { RecapPayload, RecapQuestion } from '../shared/types.ts';
+import { avatarUrl, type RecapPayload, type RecapQuestion } from '../shared/types.ts';
 import { api } from './api.ts';
 import { getOrCreatePlayerUuid } from './identity.ts';
 import { LivitLogo } from './LivitLogo.tsx';
@@ -14,7 +14,10 @@ const points = (score: number): string => `${score.toLocaleString('fr-FR')} pt${
 const resultLine = (q: RecapQuestion): string => {
   if (!q.answered) return 'Pas de réponse — 0 pt';
   // No rank without a correct answer (Hugo, 2026-12-07) — a wrong tap is 0 pt.
-  return q.correct ? `Bonne réponse — ${ord(q.position_rank ?? 0)}` : 'Raté — 0 pt';
+  // Points ride the same line as the live reveal does (« 2e — 912 pts »).
+  return q.correct
+    ? `Bonne réponse — ${ord(q.position_rank ?? 0)} — ${points(q.points)}`
+    : 'Raté — 0 pt';
 };
 
 /**
@@ -27,6 +30,11 @@ export function RecapApp(): ReactNode {
   const [state, setState] = useState<'loading' | 'ready' | 'not-found' | 'error'>('loading');
   const [recap, setRecap] = useState<RecapPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The end screen's « Voir le classement complet » lands here with the
+  // standings section already open.
+  const [showStandings, setShowStandings] = useState(
+    () => new URLSearchParams(window.location.search).get('classement') === '1',
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -82,6 +90,26 @@ export function RecapApp(): ReactNode {
           </li>
         ))}
       </ul>
+      {recap.standings.length > 1 && showStandings && (
+        <section className="standings-full" aria-label="Classement complet">
+          <h2>Classement complet</h2>
+          <ol>
+            {recap.standings.map((row) => (
+              <li key={row.rank} className={row.rank === recap.rank ? 'me' : ''}>
+                <span className="rank">{row.rank}</span>
+                <img className="avatar-chip" src={avatarUrl(row.avatar_id)} alt="" />
+                <span className="name">{row.name}</span>
+                <span className="pts">{points(row.score)}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {recap.standings.length > 1 && (
+        <button className="secondary" onClick={() => setShowStandings((v) => !v)}>
+          {showStandings ? 'Masquer le classement' : 'Voir le classement complet'}
+        </button>
+      )}
     </main>
   );
 }

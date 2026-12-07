@@ -630,6 +630,15 @@ function EndScreen({ rank, me }: { rank: number | null; me: ParticipantView | nu
       <button className="primary" onClick={goRecap}>
         Voir mon récap
       </button>
+      <button
+        className="secondary"
+        onClick={() => {
+          window.history.pushState(null, '', '/play/recap?classement=1');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }}
+      >
+        Voir le classement complet
+      </button>
     </main>
   );
 }

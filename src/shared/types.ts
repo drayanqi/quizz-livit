@@ -216,6 +216,14 @@ export interface RecapQuestion {
   points: number;
 }
 
+/** One row of the full final standings (E04 contract) — best first. */
+export interface RecapStandingRow {
+  rank: number;
+  name: string;
+  avatar_id: number;
+  score: number;
+}
+
 /** GET /api/recap?player_uuid= — the read-only recap payload (E04 contract). */
 export interface RecapPayload {
   quiz: { id: number; name: string };
@@ -224,4 +232,6 @@ export interface RecapPayload {
   score: number;
   /** Every question of the quiz, in position order. */
   questions: RecapQuestion[];
+  /** Everyone's final rank and score, best first (Hugo, 2026-12-07: « classement complet »). */
+  standings: RecapStandingRow[];
 }
