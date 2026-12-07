@@ -68,3 +68,4 @@ Verify: Answer at 1 s and at 14 s on two phones — ~967 and ~533 points on the 
 - Decision: 2026-12-07 (at Hugo's delegation) — scoring constants (the spine's deferred decision): 500 base + up to 500 speed bonus, round(500 × remaining/15 000); simple to announce on stage (« jusqu'à 1 000 points, les plus rapides d'abord »), max 1 000, min 500 for a correct answer.
 - Decision: 2026-12-07 (at Hugo's delegation) — a late answer is refused, not half-credited: the question closed, the phone already shows the reveal; the missed path is the honest one (and the recap renders it).
 - Assumption: the server clock is the timing authority; phones run the countdown locally only for display (opened_at/reveal_at from the question_open event).
+- Status: 2026-12-07 — built by bmad-build-auto, merged via commit a4908fc.
