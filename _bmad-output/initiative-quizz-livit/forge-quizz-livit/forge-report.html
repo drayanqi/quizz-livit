@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Forge Report — quizz-livit</title>
+<style>
+  :root { --ink:#1a1d29; --paper:#f7f4ec; --seal:#9b2c2c; --muted:#6b7280; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:Georgia,'Times New Roman',serif; background:var(--ink); color:var(--ink); padding:2rem 1rem; }
+  .sheet { max-width:780px; margin:0 auto; background:var(--paper); border-radius:6px; padding:3rem 2.5rem; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  h1 { font-size:1.6rem; letter-spacing:.5px; text-align:center; }
+  .subtitle { text-align:center; color:var(--muted); font-style:italic; margin:.4rem 0 2rem; }
+  .rule { border:none; border-top:1px solid #d8d2c2; margin:1.5rem 0; }
+  h2 { font-size:1.05rem; text-transform:uppercase; letter-spacing:2px; margin:1.6rem 0 .8rem; color:#4a3b2a; }
+  ul { list-style:none; }
+  li { padding:.45rem 0 .45rem 1.4rem; position:relative; line-height:1.5; font-size:.95rem; }
+  li::before { content:"—"; position:absolute; left:0; color:#a8987a; }
+  .rejected li::before { content:"✕"; color:var(--seal); font-weight:bold; }
+  .weak li::before { content:"⚠"; color:#b7791f; }
+  .why { color:var(--muted); font-style:italic; }
+  .seal-wrap { text-align:center; margin:1rem 0 1.5rem; }
+  .crew { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.8rem; }
+  .crew span { background:#efe9db; border:1px solid #ddd3bc; border-radius:20px; padding:.3rem .8rem; font-size:.82rem; font-family:Helvetica,Arial,sans-serif; }
+  .footer { margin-top:2.2rem; text-align:center; color:var(--muted); font-size:.8rem; font-family:Helvetica,Arial,sans-serif; }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <h1>The Forge — quizz-livit</h1>
+  <p class="subtitle">A Kahoot-like live quiz for one corporate evening · forged in conversation, 2026-12-07</p>
+
+  <div class="seal-wrap">
+    <svg width="150" height="150" viewBox="0 0 150 150" role="img" aria-label="Hardened seal">
+      <defs>
+        <radialGradient id="wax" cx="35%" cy="30%">
+          <stop offset="0%" stop-color="#c94a4a"/>
+          <stop offset="55%" stop-color="#9b2c2c"/>
+          <stop offset="100%" stop-color="#6e1f1f"/>
+        </radialGradient>
+      </defs>
+      <path fill="url(#wax)" d="M75 4l9 10 12-5 6 12 13-1 2 13 13 3-3 13 11 7-8 11 8 11-11 7 3 13-13 3-2 13-13-1-6 12-12-5-9 10-9-10-12 5-6-12-13 1-2-13-13-3 3-13-11-7 8-11-8-11 11-7-3-13 13-3 2-13 13 1 6-12 12 5z"/>
+      <circle cx="75" cy="75" r="52" fill="none" stroke="#f3d9d9" stroke-width="1.5" stroke-dasharray="4 3" opacity=".7"/>
+      <text x="75" y="70" text-anchor="middle" fill="#fbeaea" font-family="Georgia,serif" font-size="17" font-weight="bold" letter-spacing="2">HARDENED</text>
+      <text x="75" y="90" text-anchor="middle" fill="#f3c9c9" font-family="Georgia,serif" font-size="10" font-style="italic">17 decisions · 4 rejections</text>
+    </svg>
+  </div>
+
+  <h2>The idea, forged</h2>
+  <ul>
+    <li>A live quiz for one corporate evening: ~40 players, one projected laptop, one web app.</li>
+    <li>Players scan a QR code, land straight on the quiz, type a name, pick a cartoonish avatar — no accounts, ever.</li>
+    <li>Classic loop: 4 choices, one right answer, 15 s timer, speed-weighted points, reveal + standings between questions.</li>
+    <li>Snappiness by design: everything heavy preloads at lobby entry; a question costs ~100 bytes of traffic.</li>
+    <li>A non-developer admin writes the content — photo, question, 4 answers, the right one — for as many quizzes as she wants (~40 questions each).</li>
+    <li>Dropped mid-quiz? Reopen the URL: the localStorage UUID brings back avatar, score and dignity. Missed questions score 0.</li>
+    <li>A post-quiz recap tells each player, per question, whether they were right and how fast they answered.</li>
+    <li>UI in French, browser only, single game at a time.</li>
+  </ul>
+
+  <hr class="rule">
+
+  <h2>Rejected, and why</h2>
+  <ul class="rejected">
+    <li>Open-ended / poll questions — every question has exactly one correct answer out of 4. <span class="why">Keeps scoring, timers and the loop dead simple.</span></li>
+    <li>Nickname moderation — 40 colleagues, one evening, nothing to moderate. <span class="why">Scope cut by the organizer's own call.</span></li>
+    <li>Prizes management &amp; music — manual and outside the app. <span class="why">Dana's rule: what the evening doesn't demand stays out.</span></li>
+    <li>Multiple simultaneous games — one room, one game. <span class="why">The whole backend stays trivial.</span></li>
+  </ul>
+
+  <h2>Weak points that survived scrutiny</h2>
+  <ul class="weak">
+    <li>Avatar images "from the web" — licensing must be cleared before build.</li>
+    <li>The QR code needs a stable public URL reachable from the venue — hosting settled early.</li>
+    <li>The admin editor (photo upload, quiz management) is real scope for a one-shot.</li>
+    <li>No size limit on admin-uploaded photos yet — a huge photo would kill the preload promise.</li>
+    <li>localStorage identity — a changed phone or cleared browser loses the player's score; accepted for one evening.</li>
+  </ul>
+
+  <h2>The crew that did the hammering</h2>
+  <p style="font-size:.92rem;line-height:1.6">Voiced in-session, cross-examined and synthesized by the BMad Agent.</p>
+  <div class="crew">
+    <span>📊 Mary — Business Analyst</span>
+    <span>📋 John — Product Manager</span>
+    <span>🎯 Sofia — Product Owner</span>
+    <span>🎨 Sally — UX Designer</span>
+    <span>🏗️ Winston — Architect</span>
+    <span>💻 Amelia — Builder</span>
+    <span>🚢 Dana — The Pragmatist</span>
+    <span>🌶️ Boundary — Edge-Case Hunter</span>
+    <span>😤 Grumbal — The Adversary</span>
+    <span>👥 Claire — the HR vet · Rachid — venue tech · Alex — game-show designer · Nora — quiz writer · Patrice — the budget · Sarah — the dropped player</span>
+  </div>
+
+  <p class="footer">Session record: <code>_bmad-output/forge-quizz-livit/forge-quizz-livit.md</code> · status: hardened · ready for planning</p>
+
+</div>
+</body>
+</html>
