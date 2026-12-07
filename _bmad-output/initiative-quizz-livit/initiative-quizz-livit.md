@@ -72,7 +72,7 @@ Colleagues at the corporate evening play a full ~40-question quiz from their pho
 
 ## Notes
 
-- Open question: Where does the app deploy — existing hosting, or a new static + serverless setup? Owner: Hugo, settled with the architecture spine.
+- Decision: 2026-12-07 — Deploys on Hugo's existing VPS (venanciohugo.fr, 4 GB RAM, Debian) as a sibling Docker Compose stack beside la-chatte-a-dede-2, images built in CI and pulled to the VPS; nothing existing gets taken down. Coexistence constraints (ports 80/443 owned by the existing nginx edge, RAM headroom) go to the architecture spine.
 - Open question: May the host start the quiz while some players are still loading (lobby not all ready)? Owner: Hugo.
 - Assumption: Admin-uploaded photos get a server-side size limit, chosen during epic-admin-editor build, so the lobby preload stays fast.
 - Assumption: Avatar assets come from a free-to-use source; licensing cleared before epic-player-join build.
