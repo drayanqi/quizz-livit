@@ -160,6 +160,25 @@ a {
   gap: 4px;
 }
 
+/* The header row of the admin list — h1 left, discreet broom right. */
+.admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.logs-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 15px;
+  opacity: 0.5;
+}
+
+.logs-btn:hover,
+.logs-btn:focus-visible {
+  opacity: 1;
+}
+
 .quiz-actions button {
   min-height: 40px;
   padding: 0 12px;

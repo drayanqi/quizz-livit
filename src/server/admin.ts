@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
-import { logInfo, recentLogLines } from './logger.ts';
+import { logInfo, recentLogLines, clearLogLines } from './logger.ts';
 import { questionsRoutes, readId } from './questions.ts';
 
 // E01-REQ-20: max 10 login attempts per minute, per client IP.
@@ -40,7 +40,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
     if (req.method === 'POST' && req.url === '/admin/login') return;
     // The logs hatch is deliberately public: pulling it mid-evening must not
     // need a login dance, and it leaks nothing but the ring buffer.
-    if (req.method === 'GET' && req.url === '/admin/logs') return;
+    if ((req.method === 'GET' || req.method === 'DELETE') && req.url === '/admin/logs') return;
     const sid = req.cookies.sid;
     const valid = sid && db.prepare('SELECT 1 FROM session WHERE sid = ?').get(sid);
     if (!valid) {
@@ -85,10 +85,17 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
       .send({ ok: true });
   });
 
-  // The evening's diagnosis hatch: the last log lines (ring buffer), for the
-  // admin only. Passwords and secrets are scrubbed at emission (logger.ts).
+  // The evening's diagnosis hatch: the last log lines (ring buffer), public
+  // on purpose. Passwords and secrets are scrubbed at emission (logger.ts).
   app.get('/admin/logs', async () => {
     return { lines: recentLogLines() };
+  });
+
+  // The discreet broom in the admin UI: empty the buffer, one marker stays.
+  app.delete('/admin/logs', async () => {
+    clearLogLines();
+    logInfo('logs cleared');
+    return { ok: true };
   });
 
   // E01-REQ-04 — list every quiz by name. A browser navigation to the API

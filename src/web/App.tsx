@@ -285,7 +285,23 @@ function QuizList({
 
   return (
     <main className="page">
-      <h1>Mes quiz</h1>
+      <div className="admin-head">
+        <h1>Mes quiz</h1>
+        <button
+          type="button"
+          className="logs-btn"
+          title="Vider les logs"
+          aria-label="Vider les logs"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await api('/admin/logs', { method: 'DELETE' });
+            })
+          }
+        >
+          🧹
+        </button>
+      </div>
       <form className="row" onSubmit={create}>
         <input
           value={name}

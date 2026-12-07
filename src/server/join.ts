@@ -3,7 +3,6 @@ import type { Database } from 'better-sqlite3';
 import { AVATAR_COUNT, PLAYER_UUID_RE, type PreloadQuiz } from '../shared/types.ts';
 import { logInfo } from './logger.ts';
 import { gameSnapshot, latestGame, podiumPayload, revealPayload, type StreamHub } from './stream.ts';
-
 // E02 contract rules: name is required, 1..20 characters, no moderation.
 const NAME_MAX = 20;
 
@@ -97,7 +96,11 @@ export async function joinRoutes(
     });
     raw.flushHeaders();
     hub.clients.add(raw);
-    logInfo('sse connect', { clients: hub.clients.size, role: isHost ? 'host' : 'player' });
+    logInfo('sse connect', {
+      clients: hub.clients.size,
+      role: isHost ? 'host' : 'player',
+      player: playerUuid?.slice(0, 8),
+    });
     // E03 — the tag lets the hub address this phone personally (reveal `result`,
     // podium `you`); host and untagged watchers get the aggregate payloads.
     if (playerUuid !== null) hub.tagPlayer(raw, playerUuid);
@@ -136,8 +139,31 @@ export async function joinRoutes(
     req.raw.on('close', () => {
       hub.clients.delete(raw);
       hub.untagPlayer(raw);
-      logInfo('sse close', { clients: hub.clients.size, role: isHost ? 'host' : 'player' });
+      logInfo('sse close', {
+        clients: hub.clients.size,
+        role: isHost ? 'host' : 'player',
+        player: playerUuid?.slice(0, 8),
+      });
     });
+  });
+
+  // The phone's side of the story: the SPA beacons network failures and
+  // unhandled errors here (best-effort) — a client « Impossible de joindre
+  // le serveur » would otherwise leave no trace server-side. Public, size
+  // capped so it cannot be flooded.
+  app.post('/api/client-logs', async (req, reply) => {
+    const body = (req.body ?? {}) as { lines?: unknown };
+    if (!Array.isArray(body.lines)) {
+      return reply.code(400).send({
+        error: { code: 'INVALID_LOGS', message: 'Rien à journaliser.' },
+      });
+    }
+    for (const line of body.lines.slice(0, 20)) {
+      if (typeof line === 'string' && line.length > 0) {
+        logInfo('client', line.slice(0, 400));
+      }
+    }
+    return { ok: true };
   });
 
   // E02-REQ-03 — one call seats the player: upsert on (game_id, player_uuid),
@@ -236,6 +262,7 @@ export async function joinRoutes(
         error: { code: 'NOT_FOUND', message: 'Tu n’as pas encore rejoint la partie.' },
       });
     }
+    logInfo('player restored', { name: view.name, game_status: game.status });
     return { ...view, game_status: game.status };
   });
 
