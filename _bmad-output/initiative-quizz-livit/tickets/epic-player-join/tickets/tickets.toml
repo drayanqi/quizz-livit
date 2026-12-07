@@ -1,0 +1,51 @@
+# Player join and ready lobby — stories in build order.
+# Sliced 2026-12-07 by Sofia at Hugo's delegation (headless refine); three chunky vertical slices:
+# the join journey, the public front door, the return without retyping.
+
+[[entry]]
+id = 1
+type = "story"
+title = "L'arrivée des joueurs"
+description = "A player opens the URL, lands directly on /play, types a name, taps one of the 12 avatars, and sits in the lobby as « En attente… »; the client preloads every question image and all avatars, then reports ready and the lobby flips to « Prêt ». Joins and ready changes reach the SSE stream within a second."
+verify = "Opening https://livit.venanciohugo.fr shows the join screen, not a room code; name + avatar in one pass lands the player in the lobby; the ready badge flips only after the preload completes; a roster push is on the stream within a second; with no game open, /play shows a French message."
+covers = ["E02-REQ-01", "E02-REQ-02", "E02-REQ-03", "E02-REQ-04", "E02-REQ-06", "E02-REQ-07", "E02-REQ-08", "E02-REQ-09", "E02-REQ-11", "E02-REQ-15"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-5", "INV-6", "INV-7"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-player-join/contract.yaml", "_bmad-output/initiative-quizz-livit/tickets/epic-admin-editor/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#information-architecture", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#component-patterns (avatar picker, ready badge, roster row)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#key-flows (Flow 1 — Léa rejoint la partie)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-2, AD-3, AD-4)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-player-join/contract.yaml (identity, schema, api, sse_events)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-admin-editor/contract.yaml (consumed: schema, /media/photos)"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "L'adresse du soir"
+description = "The public front door goes live: DNS A record for livit.venanciohugo.fr → 179.237.99.47, a new server_name pair in la-chatte-a-dede-2's nginx proxying 127.0.0.1:3210 with the SSE location unbuffered (AD-3), and the certbot webroot certificate renewed by the existing hook. One-time cross-project change, partially manual: the DNS step needs Hugo's console, nginx and certbot run over SSH."
+verify = "livit.venanciohugo.fr resolves to 179.237.99.47; /play opens over valid HTTPS from an outside network; an SSE event read through the vhost arrives unbuffered; the certificate is issued and the renewal hook reloads nginx."
+covers = ["E02-REQ-12", "E02-REQ-13", "E02-REQ-14", "E02-REQ-15"]
+okrs = ["OKR-1"]
+invariants = []
+after = [1]
+hitl = true
+risk = "medium"
+refine = true
+context = ["deploy/SECRETS.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-player-join/contract.yaml"]
+references = ["ops — deploy/SECRETS.md, section 'Public URL — livit.venanciohugo.fr'", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-1 sibling stack, AD-3 unbuffered SSE)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-player-join/contract.yaml (public_url)"]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Revenir sans rien retaper"
+description = "A player who reloads or drops reopens the URL: the localStorage UUID restores name and avatar with nothing retyped and, mid-game, drops them straight back into the current state. The score side and the reconnect overlay are E03's (E03-REQ-09, E03-REQ-18); this story owns the identity restore underneath."
+verify = "Reloading /play skips the join form and shows the same name and avatar; a returning UUID with a lobby game open lands back in the lobby with nothing retyped; a fresh browser (no UUID) shows the normal join."
+covers = ["E02-REQ-05", "E02-REQ-10", "E02-REQ-15"]
+okrs = ["OKR-1"]
+invariants = ["INV-5"]
+after = [1]
+hitl = false
+risk = "low"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-player-join/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#key-flows (Flow 1 failure path, Flow 3)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#state-patterns (reconnecting)", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-3 EventSource reconnect)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-player-join/contract.yaml (identity, api: /api/players/me)"]

@@ -1,0 +1,30 @@
+# E04 contract — recap payload + endpoint (read path only).
+# Owner: epic-player-recap. Leaf epic: nobody consumes E04; it consumes E03's recorded answers and E02's identity.
+# Settled 2026-12-07 by Sofia at Hugo's delegation (arch-epic skipped; clears the spine's deferred
+# "recap payload exact shape"). Conventions: JSON error envelope, ISO-8601 UTC at rest, UUID identity (INV-5).
+
+endpoint: "GET /api/recap?player_uuid=<uuid> — public read keyed by the localStorage UUID (INV-5); read-only, no writes anywhere"
+
+payload:
+  quiz: "{ id, name }"
+  rank: integer                            # final rank in the ended game — the same value the podium push carried (E03-REQ-20)
+  score: integer
+  questions:                               # every question of the quiz, in position order — answered and missed alike
+    - question_id: integer
+      position: integer
+      text: text
+      photo_url: "url or null (null -> the LIVIT logo, E01-REQ-13)"
+      answered: boolean
+      choice_id: "integer|null — the picked choice when answered"
+      correct: "boolean|null — null when missed"
+      position_rank: "integer|null — 1 = fastest answer of that question (E03's answer.position); null when missed"
+      points: integer                      # 0 when missed
+
+rules:
+  - "One entry per question of the quiz, in quiz order — the missed ones render « Pas de réponse — 0 pt »."
+  - "position_rank repeats E03's answer.position: arrival order among that question's answers (EXPERIENCE Flow 2: « 2e — 912 pts »)."
+  - "Read path only: everything derives from recorded answers (E03) and the quiz data model (E01) — no new tables, no new writes."
+  - "Accessible any time after the game ends by reopening the URL — nothing retyped (INV-5)."
+
+decision:
+  - "Decision: 2026-12-07 (at Hugo's delegation) — 'position' in the recap means answer order (speed rank within the question), exactly what EXPERIENCE.md Flow 2 already shows (« 2e — 912 pts »). Settles the epic's open question."

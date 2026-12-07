@@ -1,0 +1,59 @@
+# E02 contract — player identity, join/lobby API, ready protocol, public URL.
+# Owner: epic-player-join. Consumers: epic-live-game-loop (E03 — rides the stream, reads participants),
+# epic-player-recap (E04 — reads identity), the livit.venanciohugo.fr vhost (infra touch point).
+# Settled 2026-12-07 by Sofia at Hugo's delegation (arch-epic skipped, E01 precedent); conventions from the
+# architecture spine: UUIDv4 in localStorage (INV-5), push over SSE (AD-3), SQLite WAL + better-sqlite3, no ORM,
+# integer autoincrement ids, ISO-8601 UTC at rest, JSON error envelope { "error": { "code", "message" } }.
+
+identity:
+  uuid: "UUIDv4 created in localStorage on first load; sent with every join, ready and restore call (INV-5)"
+  row: "one participant row per (game, uuid); a rejoin updates name/avatar/ready, never duplicates"
+  accepted_loss: "changing phone or clearing the browser loses identity and score — accepted for one evening (forge weak point)"
+
+avatars:
+  set: "exactly 12 cartoonish SVG avatars, a01..a12 — locally authored for this project, license-clean by construction (Decision 2026-12-07 at Hugo's delegation: no downloaded assets, settles the initiative's avatar-licensing assumption)"
+  serving: "static files in the SPA bundle at /avatars/a01.svg..a12.svg; referenced by index, never stored as blobs"
+  avatar_id: "integer 1..12 on the participant row"
+
+schema:
+  game:                                    # minimal columns created by E02 so joins have something to join; E03 extends and drives it (see epic-live-game-loop/contract.yaml)
+    id: integer primary key autoincrement
+    quiz_id: integer not null, foreign key -> quiz.id (E01)
+    status: text, "lobby" on creation
+    created_at: text (ISO-8601 UTC)
+  participant:
+    id: integer primary key autoincrement
+    game_id: integer not null, foreign key -> game.id
+    player_uuid: text (UUIDv4) not null
+    name: text not null                    # 1..20 characters, typed once
+    avatar_id: integer not null            # 1..12
+    ready: integer (boolean) default 0     # set only by the ready report (INV-1) — never faked by a timer (EXPERIENCE)
+    joined_at: text (ISO-8601 UTC)
+    unique: (game_id, player_uuid)
+
+rules:
+  - "Join lands in the current game in lobby status; IF no game waits in lobby, THEN the join is refused with the JSON error envelope and /play shows a French no-game message (E02-REQ-11)."
+  - "INV-1 ready report: the client reports ready only after the SPA shell, all 12 avatars and every question image settled; a failed image is retried once so one bad asset cannot deadlock the lobby."
+  - "Name is required, 1..20 characters; no moderation (initiative non-goal)."
+  - "The player content payload never carries is_correct — the correct answer reaches clients only in E03's reveal event."
+
+api:
+  - "POST /api/join                      — { player_uuid, name, avatar_id } -> participant; upsert on (game_id, uuid) (E02-REQ-03, E02-REQ-05)"
+  - "POST /api/players/me/ready          — { player_uuid } -> marks the participant ready once preload is done (INV-1, E02-REQ-08)"
+  - "GET  /api/players/me?player_uuid=   — { name, avatar_id, ready, game_status } for the nothing-retyped restore (E02-REQ-05, E02-REQ-10)"
+  - "GET  /api/game/quiz                 — full current quiz for the lobby preload: quiz name + every question (id, position, text, photo_url|null) with its 4 choices (id, position, text); no is_correct (E02-REQ-07)"
+  - "GET  /api/stream?player=<uuid> | ?role=host — the one SSE transport, opened at join; E02 pushes roster events, E03 pushes game events on the same connection (AD-3, one EventSource per client)"
+  - "GET  /avatars/a01..a12.svg          — static, bundled"
+  - "GET  /media/photos/{questionId}     — public read owned by E01; consumed by the preload"
+
+sse_events:                               # vocabulary E02 owns; E03 adds the game events (see its contract)
+  - "roster — { players: [{ name, avatar_id, ready }] } pushed on every join and ready change, within one second (E02-REQ-09)"
+
+public_url:
+  url: "https://livit.venanciohugo.fr — the QR target; /play opens directly on it (E02-REQ-01)"
+  dns: "A record livit.venanciohugo.fr -> 179.237.99.47"
+  vhost: "new `server_name livit.venanciohugo.fr` server pair in la-chatte-a-dede-2's nginx config: 80 -> ACME webroot + redirect, 443 -> proxy_pass http://127.0.0.1:3210"
+  sse: "the SSE location must set `proxy_buffering off;` (AD-3) — buffered SSE reads as a dead screen in the room"
+  tls: "certbot certonly --webroot -w /home/debian/lachatadede/certbot/www -d livit.venanciohugo.fr; the existing renewal hook reloads nginx"
+  nature: "one-time cross-project change on the shared VPS — nothing existing gets taken down (AD-1); the DNS step needs Hugo's console, nginx + certbot run over SSH"
+  steps: "deploy/SECRETS.md at the repo root, section 'Public URL — livit.venanciohugo.fr'"
