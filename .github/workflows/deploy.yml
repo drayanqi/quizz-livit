@@ -99,6 +99,13 @@ jobs:
             echo "=== Pulling images from GHCR ==="
             docker compose pull
 
+            echo "=== Backup the SQLite data (online .backup, safe with a live writer) ==="
+            docker run --rm -v quizzlivit_quizz_data:/data -v /home/debian/quizzlivit/backups:/backup alpine sh -c "
+              apk add -q sqlite >/dev/null 2>&1
+              sqlite3 /data/quizz.db \".backup '/backup/quizz-$(date +%Y%m%d-%H%M%S).db'\"
+            "
+            ls -t /home/debian/quizzlivit/backups/ | tail -3
+
             echo "=== Restarting app ==="
             docker compose up -d
 
