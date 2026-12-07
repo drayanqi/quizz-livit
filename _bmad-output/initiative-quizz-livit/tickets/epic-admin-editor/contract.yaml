@@ -1,0 +1,51 @@
+# E01 contract — quiz/question data model + admin auth.
+# Owner: epic-admin-editor. Consumers: epic-player-join (E02), epic-live-game-loop (E03), epic-player-recap (E04).
+# Settled 2026-12-07 by Sofia at Hugo's delegation (arch-epic skipped); conventions from the architecture spine
+# (SQLite WAL, better-sqlite3, no ORM, integer autoincrement ids, ISO-8601 UTC at rest, JSON error envelope).
+
+schema:
+  quiz:
+    id: integer primary key autoincrement
+    name: text not null                     # shown in the list, the picker and delete confirmations
+    created_at: text (ISO-8601 UTC)
+    updated_at: text (ISO-8601 UTC)
+  question:
+    id: integer primary key autoincrement
+    quiz_id: integer not null, foreign key -> quiz.id on delete cascade
+    position: integer not null              # 1-based, dense; reorder renumbers the whole quiz
+    text: text not null
+    photo: blob null                        # uploaded bytes stored as-is; null -> consumers render the LIVIT logo (E01-REQ-13)
+    created_at: text (ISO-8601 UTC)
+  choice:
+    id: integer primary key autoincrement
+    question_id: integer not null, foreign key -> question.id on delete cascade
+    position: integer not null              # 1..4, display order
+    text: text not null
+    is_correct: integer (boolean)           # exactly one true per question (INV-3)
+
+rules:
+  - "Every question has exactly 4 choices, exactly one is_correct (INV-3; E01-REQ-10, E01-REQ-11)."
+  - "Question text and all 4 choice texts are required (E01-REQ-12)."
+  - "A quiz holds at most 100 questions (E01-REQ-15)."
+  - "A photo over 2 Mo is refused server-side, no downscaling (E01-REQ-14, Hugo 2026-12-07)."
+  - "Duplication copies questions with photos, marks and order, named « Copie de {name} » (E01-REQ-06)."
+
+admin_auth:
+  mechanism: "POST /admin/login with the shared password -> HttpOnly SameSite session cookie; wrong password returns the JSON error envelope so the gate can render its inline error (E01-REQ-02)"
+  throttling: "max 10 login attempts per minute; further attempts are refused until the window resets (E01-REQ-20)"
+  password: "generated once, lives only in the Compose environment (never in the tree)"
+  scope: "the password gates only the admin area (epic assumption)"
+
+api:                                       # admin endpoints, session cookie required except where noted
+  - "POST   /admin/login                   — no cookie; wrong password returns the JSON error envelope (E01-REQ-02)"
+  - "GET    /admin/quizzes                      — list (E01-REQ-04)"
+  - "POST   /admin/quizzes                      — create (E01-REQ-03)"
+  - "PATCH  /admin/quizzes/{id}                 — rename (E01-REQ-05)"
+  - "POST   /admin/quizzes/{id}/duplicate       — full copy (E01-REQ-06)"
+  - "DELETE /admin/quizzes/{id}                 — delete after client-side confirmation (E01-REQ-07, E01-REQ-08)"
+  - "GET    /admin/quizzes/{id}/questions       — ordered questions + choices (E01-REQ-04)"
+  - "POST   /admin/quizzes/{id}/questions       — create, multipart when a photo rides along (E01-REQ-09)"
+  - "PATCH  /admin/quizzes/{id}/questions/{qid} — update text/choices/mark/photo (E01-REQ-09)"
+  - "DELETE /admin/quizzes/{id}/questions/{qid} — remove question + photo (E01-REQ-18)"
+  - "POST   /admin/quizzes/{id}/reorder         — new positions, applied at once (E01-REQ-16)"
+  - "GET    /media/photos/{questionId}          — public read, no cookie; consumers preload it for INV-1"

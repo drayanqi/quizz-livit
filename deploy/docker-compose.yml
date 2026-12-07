@@ -1,0 +1,26 @@
+# quizz-livit — production Docker Compose (AD-1)
+# Sibling stack beside la-chatte-a-dede-2 on venanciohugo.fr. The app image is
+# built in CI (GHCR) and pulled here — the VPS never builds anything. All tags
+# share IMAGE_TAG, so a rollback is one variable:
+#   IMAGE_TAG=sha-<sha> docker compose pull && docker compose up -d
+# The existing nginx edge (la-chatte-a-dede-2's nginx container) keeps ports
+# 80/443 and reverse-proxies livit.venanciohugo.fr to 127.0.0.1:3210.
+
+services:
+  app:
+    image: ghcr.io/drayanqi/quizz-livit/app:${IMAGE_TAG:-latest}
+    ports:
+      - "127.0.0.1:3210:3000"
+    volumes:
+      # SQLite (WAL mode, AD-4) + uploaded photo BLOBs live here — one named
+      # volume, one file to back up before the event.
+      - quizz_data:/data
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/data
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD missing — set it in .env}
+    restart: unless-stopped
+
+volumes:
+  quizz_data:

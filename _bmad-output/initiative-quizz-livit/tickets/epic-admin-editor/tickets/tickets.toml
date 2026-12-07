@@ -1,0 +1,50 @@
+# Admin content studio — stories in build order.
+# Verbatim adoption of the Chunky story slice map in prd-epic-admin-editor (final, 2026-12-07).
+
+[[entry]]
+id = 1
+type = "story"
+title = "La porte et le premier quiz"
+description = "Marie opens /admin, passes the shared-password gate — a wrong one stays on the gate with an inline error — and creates a named quiz from an empty list. The quiz list shows every quiz by name."
+verify = "A wrong password shows an inline error and stays on the gate; the right one shows the quiz list, and creating « Quiz de la soirée » opens its empty editor. An 11th password attempt within a minute is refused."
+covers = ["E01-REQ-01", "E01-REQ-02", "E01-REQ-03", "E01-REQ-04", "E01-REQ-19", "E01-REQ-20"]
+okrs = ["OKR-2"]
+invariants = []
+after = []
+hitl = false
+risk = "medium"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-admin-editor/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#information-architecture", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#state-patterns", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-2, AD-4)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-admin-editor/contract.yaml (admin_auth)"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Écrire des questions, photo ou logo"
+description = "Building in the editor shell story 1 creates, Marie adds, previews and saves complete questions with or without photos — no photo displays the LIVIT logo — and is blocked cleanly when something is missing or too heavy. The editor enforces exactly 4 choices with one marked correct."
+verify = "Saving without a correct mark or with a missing field is refused with an inline error; a photo over the limit is refused with the typed text kept; a saved question with and without a photo previews as a player sees it."
+covers = ["E01-REQ-09", "E01-REQ-10", "E01-REQ-11", "E01-REQ-12", "E01-REQ-13", "E01-REQ-14", "E01-REQ-15", "E01-REQ-17", "E01-REQ-18", "E01-REQ-19"]
+okrs = ["OKR-2"]
+invariants = ["INV-3"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-admin-editor/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#component-patterns", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#state-patterns", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#voice-and-tone", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#key-flows", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-2, AD-4, Consistency conventions: photo storage)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-admin-editor/contract.yaml (schema: question.photo, rules)"]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Ranger et multiplier les quiz"
+description = "Marie reorders the questions story 2 saved by drag and drop with the new order saved at once, then duplicates, renames and deletes quizzes behind a safe confirmation naming the quiz and its question count. Deletion removes the quiz with its questions and photos."
+verify = "Dropping a question on a new position sticks at once; duplicating a quiz copies its questions as « Copie de {name} »; deleting a quiz asks a confirmation naming it, then the list shows what survives."
+covers = ["E01-REQ-05", "E01-REQ-06", "E01-REQ-07", "E01-REQ-08", "E01-REQ-16", "E01-REQ-19"]
+okrs = ["OKR-2"]
+invariants = []
+after = [1, 2]
+hitl = false
+risk = "low"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/tickets/epic-admin-editor/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#information-architecture", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-admin-editor/contract.yaml (schema: quiz, rules)"]

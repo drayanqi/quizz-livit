@@ -1,0 +1,105 @@
+# quizz-livit — CI/CD
+# Push to main → build the app image → GHCR → deploy to the VPS.
+# Follows the la-chatte-a-dede-2 pipeline pattern (GHCR images, scp compose,
+# ssh deploy + health check). Required secrets (see deploy/SECRETS.md):
+#   VPS_HOST, VPS_USER, VPS_SSH_KEY, GHCR_PAT, ADMIN_PASSWORD
+# The build job stays skipped until the app scaffold (Dockerfile) lands in
+# story E01-S1; after that every push to main deploys the app.
+
+name: Build & Deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build & push image
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' && hashFiles('Dockerfile') != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/drayanqi/quizz-livit/app:latest
+            ghcr.io/drayanqi/quizz-livit/app:sha-${{ github.sha }}
+
+  deploy:
+    name: Deploy to VPS
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ship compose file and env template to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "deploy/docker-compose.yml,deploy/.env.example"
+          target: "/home/debian/quizzlivit/deploy/"
+          strip_components: 1
+
+      - name: Deploy
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          GHCR_PAT: ${{ secrets.GHCR_PAT }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          envs: GHCR_PAT,ADMIN_PASSWORD
+          script_stop: true
+          script: |
+            set -e
+            cd /home/debian/quizzlivit/deploy
+
+            echo "=== Logging in to ghcr.io ==="
+            mkdir -p ~/.docker
+            echo '{"credsStore":"","credHelpers":{}}' > ~/.docker/config.json
+            export DOCKER_CONFIG=~/.docker
+            echo "${GHCR_PAT}" | docker login ghcr.io -u drayanqi --password-stdin
+
+            echo "=== Setting up environment ==="
+            if [ ! -f .env ]; then
+              cp .env.example .env
+              echo "Created .env from template"
+            fi
+            sed -i "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=${ADMIN_PASSWORD}|" .env
+
+            echo "=== Pulling images from GHCR ==="
+            docker compose pull
+
+            echo "=== Restarting app ==="
+            docker compose up -d
+
+            echo "=== Health check ==="
+            for i in 1 2 3 4 5 6; do
+              sleep 2
+              if curl -f -s --max-time 5 http://127.0.0.1:3210/health > /dev/null; then
+                echo "=== Deployment complete ==="
+                docker compose ps
+                exit 0
+              fi
+            done
+            echo "Health check failed!"
+            docker compose logs --tail 50 app
+            exit 1

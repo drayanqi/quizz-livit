@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIVIT — host live (mockup)</title>
+<link href="https://fonts.googleapis.com/css2?family=Bungee&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --stage-purple:#2A0E4F; --stage-deep:#12071F; --magenta:#FF2D9C; --cyan:#35D0FF;
+    --gold:#FFC93C; --orange:#FF9E1B; --ink-neon:#1A0733; --white:#fff; --lavender:#B9A8D6;
+  }
+  *{margin:0;box-sizing:border-box}
+  body{
+    font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--white);
+    height:100vh;overflow:hidden;display:flex;flex-direction:column;padding:2.2vmin;gap:2vmin;
+    background:var(--stage-purple) url('../../style-refs/IMG-20261207-WA0011.jpg') center/cover no-repeat;
+    animation:sway 14s ease-in-out infinite alternate;
+  }
+  @keyframes sway{from{background-size:105% auto}to{background-size:115% auto}}
+  @media (prefers-reduced-motion: reduce){body{animation:none}}
+  .scrim{background:rgba(18,7,31,.78);border-radius:22px}
+  header{display:flex;align-items:center;gap:2vmin}
+  .logo{height:7vmin;padding:1vmin 1.4vmin;background:#fff;border-radius:14px}
+  .logo img{height:100%;display:block}
+  .counter{font-weight:800;font-size:3vmin;color:var(--lavender);margin-left:auto;padding:1.2vmin 2vmin}
+  .timer{
+    font-family:Bungee,'Arial Black',sans-serif;font-size:9vmin;color:var(--white);
+    padding:1vmin 3vmin;border:4px solid var(--white);border-radius:9999px;min-width:14vmin;text-align:center;
+  }
+  main{flex:1;display:flex;gap:2.4vmin;min-height:0}
+  .photo{
+    flex:0 0 52%;border:4px solid var(--gold);border-radius:22px;
+    background:var(--stage-deep) url('../../style-refs/IMG-20261207-WA0009.jpg') center/cover no-repeat;
+  }
+  .panel{flex:1;display:flex;flex-direction:column;gap:2vmin;min-width:0}
+  .question{padding:2.4vmin 3vmin;font-weight:800;font-size:4.6vmin;line-height:1.15}
+  .tiles{flex:1;display:grid;grid-template:1fr 1fr / 1fr 1fr;gap:2vmin}
+  .tile{border-radius:14px;display:flex;align-items:center;justify-content:center;gap:1.6vmin;
+        font-weight:800;font-size:4.2vmin;color:var(--ink-neon)}
+  .tile .shape{font-size:3.4vmin}
+  .t1{background:var(--magenta)} .t2{background:var(--cyan)} .t3{background:var(--gold)} .t4{background:var(--orange)}
+  footer{display:flex;align-items:center;gap:1.6vmin;padding:1.4vmin 2vmin;font-size:2.4vmin;color:var(--lavender)}
+  .player{display:flex;align-items:center;gap:.8vmin;margin-right:1.2vmin}
+  .avatar{width:4vmin;height:4vmin;border-radius:9999px;display:flex;align-items:center;justify-content:center;
+          font-size:1.8vmin;font-weight:800;color:var(--ink-neon)}
+  .answers{margin-left:auto;font-weight:800;color:var(--white)}
+</style>
+</head>
+<body>
+  <header>
+    <div class="logo"><img src="../../style-refs/IMG-20261207-WA0010.jpg" alt="LIVIT"></div>
+    <div class="counter scrim">Question 7 / 40</div>
+    <div class="timer">09</div>
+  </header>
+  <main>
+    <div class="photo" role="img" aria-label="Photo de la question"></div>
+    <div class="panel">
+      <div class="question scrim">En quelle année est sorti «&nbsp;Saturday Night Fever&nbsp;»&nbsp;?</div>
+      <div class="tiles">
+        <div class="tile t1"><span class="shape">◆</span>1977</div>
+        <div class="tile t2"><span class="shape">●</span>1983</div>
+        <div class="tile t3"><span class="shape">▲</span>1971</div>
+        <div class="tile t4"><span class="shape">■</span>1990</div>
+      </div>
+    </div>
+  </main>
+  <footer class="scrim">
+    <span class="player"><span class="avatar" style="background:var(--magenta)">LM</span>Léa</span>
+    <span class="player"><span class="avatar" style="background:var(--cyan)">KD</span>Karim</span>
+    <span class="player"><span class="avatar" style="background:var(--gold)">MB</span>Marie</span>
+    <span class="player"><span class="avatar" style="background:var(--orange)">TB</span>Thomas</span>
+    <span>+36</span>
+    <span class="answers">38/40 ont répondu</span>
+  </footer>
+</body>
+</html>

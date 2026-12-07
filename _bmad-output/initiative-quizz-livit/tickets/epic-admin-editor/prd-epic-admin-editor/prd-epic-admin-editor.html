@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>E01 — Admin content studio · LIVIT Epic PRD</title>
+<style>
+  :root{
+    --stage:#170B26; --surface:#231238; --ink:#FFFFFF; --lavender:#CBB8F0;
+    --magenta:#FF3DAE; --cyan:#28E0F5; --gold:#FFC24B; --orange:#FF7A3D;
+    --dim:#A795CC; --line:rgba(203,184,240,.18);
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html{scroll-behavior:smooth;}
+  body{
+    background:
+      radial-gradient(1200px 600px at 80% -10%, rgba(255,61,174,.14), transparent 60%),
+      radial-gradient(900px 500px at -10% 30%, rgba(40,224,245,.10), transparent 55%),
+      linear-gradient(160deg, var(--stage) 0%, #1E0D33 55%, var(--stage) 100%);
+    color:var(--ink);
+    font:16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height:100vh;
+  }
+  .wrap{display:flex; max-width:1200px; margin:0 auto; gap:32px; padding:32px 24px 80px;}
+  nav{width:230px; flex:none; position:sticky; top:32px; align-self:flex-start;}
+  nav .brand{
+    font-weight:900; letter-spacing:.14em; font-size:14px; color:var(--gold);
+    text-transform:uppercase; margin-bottom:18px;
+  }
+  nav a{
+    display:block; color:var(--dim); text-decoration:none; font-size:13.5px;
+    padding:5px 10px; border-left:2px solid transparent; border-radius:0 6px 6px 0;
+  }
+  nav a:hover{color:var(--ink); border-left-color:var(--cyan); background:rgba(40,224,245,.06);}
+  main{flex:1; min-width:0;}
+  header.hero{margin-bottom:28px;}
+  .kicker{color:var(--magenta); font-weight:800; letter-spacing:.22em; text-transform:uppercase; font-size:12px;}
+  h1{
+    font-size:clamp(30px,5vw,44px); font-weight:900; letter-spacing:-.01em; line-height:1.08;
+    margin:8px 0 12px; text-shadow:0 0 28px rgba(255,61,174,.35);
+  }
+  h1 .neon{color:var(--magenta);}
+  .sub{color:var(--lavender); max-width:70ch;}
+  .chips{display:flex; flex-wrap:wrap; gap:8px; margin-top:16px;}
+  .chip{
+    font-size:12px; font-weight:700; padding:4px 12px; border-radius:999px;
+    border:1px solid var(--line); color:var(--lavender); background:rgba(35,18,56,.7);
+  }
+  .chip b{color:var(--ink);}
+  .chip.okr{border-color:var(--orange); color:var(--orange);}
+  .chip.inv{border-color:var(--cyan); color:var(--cyan);}
+  .chip.fin{border-color:var(--gold); color:var(--gold);}
+  section.card{
+    background:linear-gradient(180deg, rgba(35,18,56,.92), rgba(23,11,38,.92));
+    border:1px solid var(--line); border-radius:16px; padding:26px 28px; margin-bottom:22px;
+  }
+  section.card::before{content:""; display:block; height:3px; width:64px; border-radius:3px; margin:-8px 0 16px;}
+  #context::before{background:var(--magenta);} #journeys::before{background:var(--cyan);}
+  #requirements::before{background:var(--magenta);} #rules::before{background:var(--gold);}
+  #instrumentation::before{background:var(--orange);} #seams::before{background:var(--cyan);}
+  #specifics::before{background:var(--gold);} #changes::before{background:var(--magenta);}
+  #slice::before{background:var(--cyan);} #openq::before{background:var(--orange);}
+  h2{font-size:21px; font-weight:900; letter-spacing:.02em; margin-bottom:14px;}
+  h2 .shape{margin-right:8px;}
+  h3{font-size:15.5px; font-weight:800; color:var(--lavender); margin:18px 0 8px;}
+  p{color:var(--ink); margin-bottom:10px; max-width:78ch;}
+  .muted{color:var(--dim); font-size:14px;}
+  ul.plain{list-style:none; margin:8px 0;}
+  ul.plain li{padding:5px 0 5px 22px; position:relative; color:var(--ink); max-width:78ch;}
+  ul.plain li::before{content:"◆"; position:absolute; left:0; color:var(--magenta); font-size:11px; top:9px;}
+  ol.beats{margin:8px 0 10px 22px;}
+  ol.beats li{padding:4px 0; max-width:78ch;}
+  ol.beats .req{color:var(--cyan); font-size:12.5px; font-weight:700; white-space:nowrap;}
+  .val{
+    margin-top:10px; padding:10px 14px; border-radius:10px; font-weight:700;
+    background:rgba(255,194,75,.10); border:1px solid rgba(255,194,75,.4); color:var(--gold);
+    display:inline-block;
+  }
+  .fail{
+    margin-top:6px; padding:10px 14px; border-radius:10px;
+    background:rgba(255,122,61,.10); border:1px solid rgba(255,122,61,.4); color:var(--orange);
+    display:inline-block;
+  }
+  .req-line{
+    display:flex; gap:12px; padding:9px 12px; border-radius:10px; margin-bottom:6px;
+    background:rgba(23,11,38,.55); border:1px solid var(--line); align-items:baseline;
+  }
+  .req-line:hover{border-color:rgba(40,224,245,.5);}
+  .rid{
+    flex:none; font-family:ui-monospace, "SF Mono", Menlo, monospace; font-size:12px; font-weight:800;
+    padding:2px 9px; border-radius:6px; letter-spacing:.02em;
+  }
+  .rid.s1{background:rgba(40,224,245,.14); color:var(--cyan);}
+  .rid.s2{background:rgba(255,61,174,.14); color:var(--magenta);}
+  .rid.s3{background:rgba(255,194,75,.14); color:var(--gold);}
+  .rid.okr{background:rgba(255,122,61,.16); color:var(--orange);}
+  .req-line .txt{font-size:14.5px;}
+  .req-line .tag{color:var(--cyan); font-weight:800; font-size:12px; margin-left:6px;}
+  table{width:100%; border-collapse:collapse; margin:10px 0 4px; font-size:14px;}
+  th{
+    text-align:left; color:var(--gold); font-size:12px; text-transform:uppercase; letter-spacing:.08em;
+    padding:8px 10px; border-bottom:1px solid var(--line);
+  }
+  td{padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; color:var(--ink);}
+  td .rid{display:inline-block; margin-right:4px;}
+  .fr{color:var(--lavender); font-style:italic;}
+  code{font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:.9em; color:var(--cyan); background:rgba(40,224,245,.08); padding:1px 6px; border-radius:5px;}
+  .story{
+    border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:12px;
+    background:rgba(23,11,38,.5);
+  }
+  .story h3{margin:0 0 6px; color:var(--ink); font-size:16px;}
+  .story h3 .n{color:var(--cyan); margin-right:8px;}
+  .story .delivers{font-size:13px; color:var(--dim); margin-top:6px;}
+  .story .delivers b{color:var(--lavender);}
+  .oq{
+    border-left:3px solid var(--orange); background:rgba(255,122,61,.07);
+    border-radius:0 10px 10px 0; padding:12px 16px; margin-bottom:10px;
+  }
+  .oq b{color:var(--orange);}
+  .oq .meta{color:var(--dim); font-size:13px; margin-top:3px;}
+  a{color:var(--cyan); text-decoration:none; border-bottom:1px dotted rgba(40,224,245,.5);}
+  footer{color:var(--dim); font-size:13px; margin-top:30px; padding-top:18px; border-top:1px solid var(--line);}
+  @media (max-width:900px){
+    .wrap{flex-direction:column; padding:20px 14px 60px;}
+    nav{position:static; width:100%;}
+    nav a{display:inline-block; border-left:none; border-bottom:2px solid transparent; padding:4px 8px;}
+    nav a:hover{border-bottom-color:var(--cyan);}
+  }
+  @media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <div class="brand">LIVIT ◆ E01</div>
+  <a href="#context">Context</a>
+  <a href="#journeys">Journeys and flows</a>
+  <a href="#requirements">Requirements</a>
+  <a href="#rules">Rules and edge cases</a>
+  <a href="#instrumentation">Instrumentation</a>
+  <a href="#seams">Seams</a>
+  <a href="#specifics">Product specifics</a>
+  <a href="#changes">Changes to the parent</a>
+  <a href="#slice">Story slice map</a>
+  <a href="#openq">Open questions</a>
+</nav>
+<main>
+
+<header class="hero">
+  <div class="kicker">Epic PRD · quizz-livit</div>
+  <h1>Admin content <span class="neon">studio</span></h1>
+  <p class="sub">Marie, a non-developer admin, prepares the evening's quizzes alone behind one shared password — and this epic produces and owns the quiz / question / choice data model every other epic consumes.</p>
+  <div class="chips">
+    <span class="chip"><b>CAP-1</b> owner</span>
+    <span class="chip okr">OKR-2 → Passable</span>
+    <span class="chip inv">INV-3 binding</span>
+    <span class="chip">E01-REQ-01..19</span>
+    <span class="chip">3 chunky stories</span>
+    <span class="chip fin">status: final · 2026-12-07</span>
+  </div>
+</header>
+
+<section class="card" id="context">
+  <h2><span class="shape" style="color:var(--magenta)">◆</span>Context</h2>
+  <p>Marie, a non-developer admin, prepares the evening's quizzes alone behind one shared password: she creates quizzes of ~40 questions, and each question carries a photo displayed large — or the LIVIT logo when there is none — the question text, 4 answer choices, and the correct one marked. This epic produces and owns the quiz / question / choice data model (<a href="../../../arch-spine-quizz-livit/arch-spine-quizz-livit.md#consistency-conventions">shared nouns</a>) that epic-player-join, epic-live-game-loop and epic-player-recap consume — <a href="../../../arch-spine-quizz-livit/arch-spine-quizz-livit.md#contract-index">the spine's core contract</a>.</p>
+  <ul class="plain">
+    <li>Parent: <a href="../../../initiative-quizz-livit.md">initiative PRD</a> — this epic owns <b>CAP-1</b> and moves <b>OKR-2 → Passable</b> (confirmed by Hugo, 2026-12-07): the pre-event admin walkthrough demo shows her creating the full ~40-question quiz with photos, no developer help.</li>
+    <li>Binding invariant, verbatim from the parent: <b>INV-3 — Single correct answer:</b> <span class="fr">"Every question shall have exactly one correct answer among exactly 4 choices."</span></li>
+    <li>In scope, settled with Hugo 2026-12-07: quiz management — create, rename, duplicate, delete; adding questions and drag-and-drop reordering, up to 100 questions per quiz (Hugo: <span class="fr">"1 to 100, generous"</span> — order of magnitude, not a hard product rule); optional question photo with the LIVIT logo as fallback; an admin-side question preview.</li>
+    <li>Out for this epic: multi-user accounts, emails, password recovery (parent boundary); question authoring assistance or content generation (parent boundary); photo cropping — photos display as uploaded (<a href="../../../ux-system-quizz-livit/ux-system-quizz-livit.md">UX system</a>, open question there); avatar set and player identity (epic-player-join).</li>
+  </ul>
+</section>
+
+<section class="card" id="journeys">
+  <h2><span class="shape" style="color:var(--cyan)">●</span>Journeys and flows</h2>
+
+  <h3>E01-UJ-1 — Marie opens the admin and starts a quiz</h3>
+  <p class="muted">Marie, the non-developer admin, at her desktop (≥ 1024 px) before the event.</p>
+  <ol class="beats">
+    <li>She opens <code>/admin</code>; the gate asks for the shared password. <span class="req">E01-REQ-01</span></li>
+    <li>She types it → the quiz list appears. A wrong password shows an inline error and the gate stays put. <span class="req">E01-REQ-02 · E01-REQ-04</span></li>
+    <li>She taps <span class="fr">« Crée un quiz »</span>, names it <span class="fr">« Quiz de la soirée »</span> → the editor opens with <span class="fr">« Ajoute ta première question »</span>. <span class="req">E01-REQ-03</span></li>
+  </ol>
+  <span class="val">◆ Value: her quiz exists, empty, ready for content — no developer involved.</span>
+
+  <h3>E01-UJ-2 — Marie writes a question, photo or not</h3>
+  <p class="muted">Still Marie, inside the question editor.</p>
+  <ol class="beats">
+    <li>She adds a question: she uploads a photo or skips it — without a photo, the LIVIT logo stands where the photo would display. <span class="req">E01-REQ-13</span></li>
+    <li>She types the question text and the 4 choices, then toggles the correct one. <span class="req">E01-REQ-10</span></li>
+    <li>She saves → the question lands in the list with its image (photo or logo). Saving without the correct mark is blocked: <span class="fr">« Marque la bonne réponse »</span> (INV-3). <span class="req">E01-REQ-09 · E01-REQ-11 · E01-REQ-12</span></li>
+    <li>She opens the preview: the question renders exactly as players will see it, logo included. <span class="req">E01-REQ-17</span></li>
+  </ol>
+  <span class="fail">▲ Failure: a photo over the server-side limit → inline <span class="fr">« Photo trop lourde (max {limit}) »</span>; her typed text stays. <span class="req">E01-REQ-14</span></span>
+
+  <h3>E01-UJ-3 — Marie arranges questions and manages quizzes</h3>
+  <p class="muted">Back in the editor, then the quiz list.</p>
+  <ol class="beats">
+    <li>She drags question 12 up between questions 3 and 4; the new order sticks at once. <span class="req">E01-REQ-16</span></li>
+    <li>On the quiz list she duplicates <span class="fr">« Quiz de la soirée »</span> to try a variant. <span class="req">E01-REQ-06</span></li>
+    <li>She renames a quiz and deletes the one she dropped, after confirming; the list shows what survives. <span class="req">E01-REQ-05 · E01-REQ-07 · E01-REQ-08 · E01-REQ-18</span></li>
+  </ol>
+  <span class="val">◆ Value: by Wednesday the list holds exactly the quizzes for the evening.</span>
+</section>
+
+<section class="card" id="requirements">
+  <h2><span class="shape" style="color:var(--magenta)">▲</span>Requirements</h2>
+  <p class="muted">Chip color = owning story: <span class="rid s1">S1</span> gate &amp; quiz creation · <span class="rid s2">S2</span> question authoring · <span class="rid s3">S3</span> arrangement &amp; management.</p>
+
+  <div class="req-line"><span class="rid s1">E01-REQ-01</span><span class="txt"><b>Password gate:</b> WHEN a visitor submits the shared password on <code>/admin</code>, the app shall show the quiz list.</span></div>
+  <div class="req-line"><span class="rid s1">E01-REQ-02</span><span class="txt"><b>Wrong password:</b> IF the submitted password is wrong, THEN the app shall show an inline error and stay on the gate.</span></div>
+  <div class="req-line"><span class="rid s1">E01-REQ-03</span><span class="txt"><b>Create quiz:</b> WHEN the admin submits a new quiz name, the app shall create the quiz and open its question editor.</span></div>
+  <div class="req-line"><span class="rid s1">E01-REQ-04</span><span class="txt"><b>Quiz list:</b> WHEN the admin opens the quiz list, the app shall show every quiz by name.</span></div>
+  <div class="req-line"><span class="rid s3">E01-REQ-05</span><span class="txt"><b>Rename quiz:</b> WHEN the admin submits a new name for a quiz, the app shall rename that quiz.</span></div>
+  <div class="req-line"><span class="rid s3">E01-REQ-06</span><span class="txt"><b>Duplicate quiz:</b> WHEN the admin duplicates a quiz, the app shall copy its questions — order, photos, marks — and name the copy <span class="fr">« Copie de {name} »</span>.</span></div>
+  <div class="req-line"><span class="rid s3">E01-REQ-07</span><span class="txt"><b>Delete confirmation:</b> WHEN the admin asks to delete a quiz, the app shall first show a confirmation naming the quiz and its question count.</span></div>
+  <div class="req-line"><span class="rid s3">E01-REQ-08</span><span class="txt"><b>Delete quiz:</b> WHEN the admin confirms the deletion, the app shall remove the quiz with its questions and photos.</span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-09</span><span class="txt"><b>Save question:</b> WHEN the admin saves a question, the app shall store it with its text, 4 choices, correct mark and photo when present.</span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-10</span><span class="txt"><b>Exactly 4 choices:</b> The editor shall require exactly 4 answer choices per question. <span class="tag">INV-3</span></span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-11</span><span class="txt"><b>Correct mark required:</b> IF the admin saves a question without a marked correct answer, THEN the editor shall refuse the save with <span class="fr">« Marque la bonne réponse »</span>. <span class="tag">INV-3</span></span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-12</span><span class="txt"><b>Incomplete question refused:</b> IF the question text or one choice is missing, THEN the editor shall refuse the save with an inline error.</span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-13</span><span class="txt"><b>Photo optional, logo fallback:</b> WHERE a question has no photo, the app shall display the LIVIT logo as the question image.</span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-14</span><span class="txt"><b>Photo weight limit:</b> IF the admin uploads a photo over the server-side weight limit, THEN the editor shall refuse it with <span class="fr">« Photo trop lourde (max {limit}) »</span>.</span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-15</span><span class="txt"><b>Question cap:</b> WHEN a quiz holds 100 questions, THEN the editor shall refuse to add a 101st.</span></div>
+  <div class="req-line"><span class="rid s3">E01-REQ-16</span><span class="txt"><b>Drag-and-drop reorder:</b> WHEN the admin drops a question on a new position, the editor shall save the new order at once.</span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-17</span><span class="txt"><b>Question preview:</b> WHEN the admin previews a question, the app shall render image, text and 4 choices as a player sees them.</span></div>
+  <div class="req-line"><span class="rid s2">E01-REQ-18</span><span class="txt"><b>Delete question:</b> WHEN the admin deletes a question, the app shall remove it and its photo from the quiz.</span></div>
+  <div class="req-line"><span class="rid okr">E01-REQ-19</span><span class="txt"><b>Walkthrough proof:</b> WHEN the pre-event walkthrough runs, the admin shall create a ~40-question quiz with photos in the editor without developer help. <span class="tag" style="color:var(--orange)">OKR-2</span></span></div>
+</section>
+
+<section class="card" id="rules">
+  <h2><span class="shape" style="color:var(--gold)">■</span>Rules, edge cases and failure modes</h2>
+  <table>
+    <tr><th>Case</th><th>What the product does</th></tr>
+    <tr><td>Wrong shared password</td><td>Inline error on the gate; no quiz list shown. <span class="rid s1">E01-REQ-02</span></td></tr>
+    <tr><td>Photo over the server-side weight limit</td><td>Inline <span class="fr">« Photo trop lourde (max {limit}) »</span>; the question form keeps every typed field. Limit value: E01-OQ-1. <span class="rid s2">E01-REQ-14</span></td></tr>
+    <tr><td>Save without a marked correct answer</td><td>Blocked: <span class="fr">« Marque la bonne réponse »</span> (INV-3). <span class="rid s2">E01-REQ-11</span></td></tr>
+    <tr><td>Save with an incomplete question — no text, fewer than 4 choices</td><td>Blocked with the same inline pattern until complete. <span class="rid s2">E01-REQ-12</span></td></tr>
+    <tr><td>The quiz already holds 100 questions</td><td>The editor refuses a 101st; the cap is Hugo's <span class="fr">"1 to 100"</span> order of magnitude. <span class="rid s2">E01-REQ-15</span></td></tr>
+    <tr><td>Delete a quiz</td><td>Confirmation naming the quiz and its question count, then the quiz, its questions and photos are removed. <span class="rid s3">E01-REQ-07 · E01-REQ-08</span></td></tr>
+    <tr><td>Duplicate a quiz</td><td>Full copy — questions, photos, correct marks, order — named <span class="fr">« Copie de {name} »</span>. <span class="rid s3">E01-REQ-06</span></td></tr>
+    <tr><td>Reorder questions</td><td>Drag and drop; the order is saved at once, no separate save step. <span class="rid s3">E01-REQ-16</span></td></tr>
+    <tr><td>Quiz with zero questions</td><td>Exists and opens with <span class="fr">« Ajoute ta première question »</span>; whether the host may pick it at game time is epic-live-game-loop's call.</td></tr>
+    <tr><td>Two people edit the same quiz at once</td><td>Out — one admin prepares the content, one evening.</td></tr>
+  </table>
+</section>
+
+<section class="card" id="instrumentation">
+  <h2><span class="shape" style="color:var(--orange)">◆</span>Instrumentation</h2>
+  <table>
+    <tr><th>Proof</th><th>Band</th><th>Where read</th><th>By whom</th></tr>
+    <tr>
+      <td>Pre-event walkthrough demo: the admin creates a ~40-question quiz with photos unassisted (<span class="rid okr">E01-REQ-19</span>)</td>
+      <td><b style="color:var(--orange)">OKR-2 → Passable</b></td>
+      <td>Manual observation, demo before the event</td>
+      <td>Hugo with the admin</td>
+    </tr>
+  </table>
+  <p class="muted">No telemetry — the spine records none; OKR-2 is measured by this manual walkthrough, per the parent ticket.</p>
+</section>
+
+<section class="card" id="seams">
+  <h2><span class="shape" style="color:var(--cyan)">●</span>Seams</h2>
+  <table>
+    <tr><th>Other side</th><th>What this epic gives or needs</th><th>Owner</th><th>When unavailable</th></tr>
+    <tr><td>epic-player-join (E02)</td><td>Consumes the quiz / question / choice model to preload media before <span class="fr">« Prêt »</span> (INV-1); a question may carry no photo — the consumer renders the LIVIT logo (<span class="rid s2">E01-REQ-13</span>)</td><td>E01 produces</td><td>E02 build starts after E01; nothing to preload until a quiz exists</td></tr>
+    <tr><td>epic-live-game-loop (E03)</td><td>Reads quizzes, questions, choices and correct marks to run the game and score; may the host pick a zero-question quiz is their open question</td><td>E01 produces</td><td>No game can run without a saved quiz</td></tr>
+    <tr><td>epic-player-recap (E04)</td><td>Reads questions and choices to render the per-question recap</td><td>E01 produces</td><td>Recap renders from recorded answers plus this model</td></tr>
+    <tr><td>E01 arch-epic (Winston)</td><td>Defines the model's columns, validation and the admin password mechanism (basic auth vs session cookie) — deferred there by the spine</td><td>Winston / E01 arch-epic</td><td>Stories cannot be detailed before it</td></tr>
+  </table>
+</section>
+
+<section class="card" id="specifics">
+  <h2><span class="shape" style="color:var(--gold)">■</span>Product specifics</h2>
+  <p>Admin screens speak French, tutoiement, festive but never chatty — <span class="fr">« Photo trop lourde (max {limit}) »</span>, not <span class="fr">« Échec du téléversement »</span> (<a href="../../../ux-system-quizz-livit/EXPERIENCE.md#voice-and-tone">EXPERIENCE.md, Voice and Tone</a>). The admin surface is <code>/admin</code> → login → quiz list → question editor, full-screen states, no navigation chrome, desktop ≥ 1024 px (<a href="../../../ux-system-quizz-livit/EXPERIENCE.md#information-architecture">EXPERIENCE.md, Information Architecture</a>). Browser only, responsive (INV-7); admin language follows the spine's convention (French by default). The admin surface is reached at <code>https://livit.venanciohugo.fr/admin</code>; the domain and its nginx vhost belong to the parent's public hosting touch point, owned by epic-player-join.</p>
+</section>
+
+<section class="card" id="changes">
+  <h2><span class="shape" style="color:var(--magenta)">▲</span>Changes to the parent</h2>
+  <p class="muted">Agreed with Hugo 2026-12-07, applied in this run:</p>
+  <ol class="beats">
+    <li><b>Question photo becomes optional.</b> The parent <a href="../../../initiative-quizz-livit.md">initiative PRD</a> Description and CAP-1 now read <span class="fr">"photo displayed large when present, the LIVIT logo otherwise"</span>. The parent done-when <span class="fr">"creates a ~40-question quiz with photos"</span> is untouched — the walkthrough quiz includes photos.</li>
+    <li><b>Ticket sync (Sofia).</b> The <a href="../epic-admin-editor.md">epic-admin-editor ticket</a> Description still says <span class="fr">"each question carries a photo displayed large"</span> — Sofia adopts the new wording when she refines the epic. Sibling epics are affected only through the data model: a question may carry no image.</li>
+    <li><b>UX delta (Sally).</b> <a href="../../../ux-system-quizz-livit/EXPERIENCE.md">EXPERIENCE.md</a> Photo frame and Flow 4 gain the no-photo → LIVIT logo rule; this run does not edit the UX doc — hand to Sally before E01 design work.</li>
+    <li><b>Public URL set.</b> Hugo fixed the product URL: <code>https://livit.venanciohugo.fr</code>. The parent touch point and Notes now name it; AD-1 (existing nginx edge, reverse-proxy) is unchanged — the vhost is a config detail for epic-player-join build, first owner of the hosting touch point. Sofia syncs the <a href="../epic-player-join/epic-player-join.md">epic-player-join ticket</a> when refining it.</li>
+  </ol>
+</section>
+
+<section class="card" id="slice">
+  <h2><span class="shape" style="color:var(--cyan)">●</span>Chunky story slice map</h2>
+  <p class="muted">Three chunky stories, each verifiable end to end by watching Marie work. Validation and error handling ride inside the journeys; no standalone setup story.</p>
+  <div class="story">
+    <h3><span class="n" style="color:var(--cyan)">S1 ●</span>« La porte et le premier quiz »</h3>
+    <p>Marie passes the shared-password gate and creates a named quiz from an empty list.</p>
+    <div class="delivers"><b>Delivers:</b> E01-UJ-1 (all beats) — E01-REQ-01..04.</div>
+  </div>
+  <div class="story">
+    <h3><span class="n" style="color:var(--magenta)">S2 ▲</span>« Écrire des questions, photo ou logo »</h3>
+    <p>Marie adds, previews and saves complete questions with or without photos, blocked cleanly when something is missing or too heavy.</p>
+    <div class="delivers"><b>Delivers:</b> E01-UJ-2 (all beats) — E01-REQ-09..15, E01-REQ-17, E01-REQ-18.</div>
+  </div>
+  <div class="story">
+    <h3><span class="n" style="color:var(--gold)">S3 ■</span>« Ranger et multiplier les quiz »</h3>
+    <p>Marie reorders by drag and drop, then duplicates, renames and deletes quizzes behind a safe confirmation.</p>
+    <div class="delivers"><b>Delivers:</b> E01-UJ-3 (all beats) — E01-REQ-05..08, E01-REQ-16.</div>
+  </div>
+
+  <h3>100% REQ Coverage Matrix</h3>
+  <table>
+    <tr><th>Item</th><th>Owning story</th></tr>
+    <tr><td>E01-REQ-01..04 — gate, wrong password, create, quiz list</td><td><span class="rid s1">S1</span></td></tr>
+    <tr><td>E01-REQ-05..08 — rename, duplicate, delete confirmation, delete</td><td><span class="rid s3">S3</span></td></tr>
+    <tr><td>E01-REQ-09..15 — save, 4 choices, correct mark, incomplete, photo optional, weight limit, cap</td><td><span class="rid s2">S2</span></td></tr>
+    <tr><td>E01-REQ-16 — drag-and-drop reorder</td><td><span class="rid s3">S3</span></td></tr>
+    <tr><td>E01-REQ-17 — question preview</td><td><span class="rid s2">S2</span></td></tr>
+    <tr><td>E01-REQ-18 — delete question</td><td><span class="rid s2">S2</span></td></tr>
+    <tr><td>E01-REQ-19 (OKR-2) — walkthrough proof</td><td><span class="rid s1">S1</span> + <span class="rid s2">S2</span> + <span class="rid s3">S3</span> — the demo needs all three</td></tr>
+    <tr><td>INV-3 — single correct answer (via E01-REQ-10 + E01-REQ-11)</td><td><span class="rid s2">S2</span></td></tr>
+  </table>
+  <p class="muted">Zero uncovered items: every REQ, the (OKR-2) measurement and the binding INV-3 map to an owning story.</p>
+</section>
+
+<section class="card" id="openq">
+  <h2><span class="shape" style="color:var(--orange)">◆</span>Open questions</h2>
+  <div class="oq">
+    <b>E01-OQ-1 — Photo weight limit value:</b> the server-side photo weight limit, sized so the INV-1 lobby preload finishes while players wait seconds, not tens of seconds.
+    <div class="meta">Owner: Hugo · needed at E01 build start · blocks the {limit} in E01-REQ-14</div>
+  </div>
+  <div class="oq">
+    <b>E01-OQ-2 — Photo crop:</b> out by assumption — photos display as uploaded (<a href="../../../ux-system-quizz-livit/ux-system-quizz-livit.md#open-questions">UX system, Open questions</a>).
+    <div class="meta">Owner: Hugo · reopened only if the admin asks during E01 build · blocks nothing here</div>
+  </div>
+  <div class="oq">
+    <b>For epic-live-game-loop (their call):</b> <span class="fr">« est-ce que le host peut lancer un quiz sans question ? »</span>
+    <div class="meta">Owner: epic-live-game-loop planning · blocks nothing in this epic</div>
+  </div>
+</section>
+
+<footer>
+  Produced by John (BMad · bmad-facilitate), 2026-12-07 · canonical record: <a href="prd-epic-admin-editor.md">prd-epic-admin-editor.md</a><br>
+  Sources: <a href="../../../initiative-quizz-livit.md">initiative PRD</a> · <a href="../epic-admin-editor.md">epic ticket</a> · <a href="../../../arch-spine-quizz-livit/arch-spine-quizz-livit.md">architecture spine</a> · <a href="../../../ux-system-quizz-livit/ux-system-quizz-livit.md">UX system</a> · <a href="../../../forge-quizz-livit/forge-quizz-livit.md">forge session</a>
+</footer>
+
+</main>
+</div>
+</body>
+</html>
