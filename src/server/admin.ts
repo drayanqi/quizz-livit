@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
+import { logInfo, recentLogLines } from './logger.ts';
 import { questionsRoutes, readId } from './questions.ts';
 
 // E01-REQ-20: max 10 login attempts per minute, per client IP.
@@ -66,6 +67,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
 
     const body = (req.body ?? {}) as { password?: unknown };
     if (body.password !== adminPassword) {
+      logInfo('admin login failed', { ip: req.ip });
       return reply.code(401).send({
         error: { code: 'INVALID_PASSWORD', message: 'Mot de passe incorrect.' },
       });
@@ -73,10 +75,17 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
 
     const sid = randomBytes(32).toString('hex');
     db.prepare('INSERT INTO session (sid, created_at) VALUES (?, ?)').run(sid, isoNow());
+    logInfo('admin login ok', { ip: req.ip });
     return reply
       .setCookie('sid', sid, { httpOnly: true, sameSite: 'lax', path: '/' })
       .code(200)
       .send({ ok: true });
+  });
+
+  // The evening's diagnosis hatch: the last log lines (ring buffer), for the
+  // admin only. Passwords and secrets are scrubbed at emission (logger.ts).
+  app.get('/admin/logs', async () => {
+    return { lines: recentLogLines() };
   });
 
   // E01-REQ-04 — list every quiz by name. A browser navigation to the API

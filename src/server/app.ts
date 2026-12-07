@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.ts';
+import { initLogger, logError, logInfo } from './logger.ts';
 import { adminRoutes } from './admin.ts';
 import { mediaRoutes } from './questions.ts';
 import { joinRoutes } from './join.ts';
@@ -36,7 +37,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // (compose maps 127.0.0.1:3210), so X-Forwarded-For carries the real
   // client IP — without it the login throttle would be one global bucket.
   const app = Fastify({ logger: false, trustProxy: true });
+  // The password must never reach a log line (body, envelope, whatever).
+  initLogger([opts.adminPassword]);
   const db = openDb(opts.dataDir);
+
+  // One line per request — method, url, status, duration. SSE responses are
+  // hijacked and bypass this hook: the stream route logs its own lines.
+  app.addHook('onResponse', async (request, reply) => {
+    logInfo(`${request.method} ${request.url} -> ${reply.statusCode}`, `${Math.round(reply.elapsedTime)}ms`);
+  });
+  // Thrown errors keep the default envelope (reply.send(err) delegates to
+  // Fastify's default handler) — but they land in the ring buffer with a stack.
+  app.setErrorHandler((err, request, reply) => {
+    logError(`${request.method} ${request.url} handler error`, err);
+    reply.send(err);
+  });
   const webDist = opts.webDist === undefined ? WEB_DIST_DEFAULT : opts.webDist;
 
   await app.register(cookie);

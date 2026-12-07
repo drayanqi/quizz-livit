@@ -10,6 +10,7 @@ import {
   type HostQuizOption,
 } from '../shared/types.ts';
 import { preloadQuiz } from './join.ts';
+import { logInfo } from './logger.ts';
 import {
   correctChoiceId,
   gameSnapshot,
@@ -52,6 +53,7 @@ const revealQuestion = (db: Database, hub: StreamHub, game: GameRow): boolean =>
   const payload = revealPayload(db, game, undefined);
   if (!payload) return false; // INV-3 violation upstream — the host fallback stays in charge
   db.prepare("UPDATE game SET phase = 'reveal' WHERE id = ?").run(game.id);
+  logInfo('reveal', { game_id: game.id, question_id: game.current_question_id });
   hub.broadcastEach((playerUuid) => {
     const per = revealPayload(db, game, playerUuid);
     return per === null ? '' : hub.event('reveal', per);
@@ -72,6 +74,7 @@ export function restoreLiveGame(db: Database, hub: StreamHub): void {
   const revealMs = game.question_reveal_at ? Date.parse(game.question_reveal_at) : 0;
   if (Date.now() < revealMs) return;
   revealQuestion(db, hub, game);
+  logInfo('boot restored past-due reveal', { game_id: game.id, question_id: game.current_question_id });
 }
 
 /**
@@ -113,6 +116,7 @@ export async function liveRoutes(
       `UPDATE game SET status = 'running', phase = 'question', current_question_id = ?,
               question_opened_at = ?, question_reveal_at = ? WHERE id = ?`,
     ).run(questionId, openedAt, revealAt, game.id);
+    logInfo('question open', { game_id: game.id, question_id: questionId, reveal_at: revealAt });
     hub.broadcast(
       hub.event('question_open', {
         index: questionPosition(db, questionId),
@@ -169,6 +173,7 @@ export async function liveRoutes(
       .prepare("INSERT INTO game (quiz_id, status, host_token, phase, created_at) VALUES (?, 'lobby', ?, 'lobby', ?)")
       .run(quiz.id, hostToken, isoNow());
     const created = fullGameRow(db, Number(result.lastInsertRowid));
+    logInfo('game created', { game_id: Number(result.lastInsertRowid), quiz_id: quiz.id });
     if (created) hub.broadcast(hub.event('game', gameSnapshot(db, created)));
     return reply.code(201).send({
       game_id: Number(result.lastInsertRowid),
@@ -264,6 +269,7 @@ export async function liveRoutes(
 
     if (game.phase === 'reveal') {
       db.prepare("UPDATE game SET phase = 'standings' WHERE id = ?").run(game.id);
+      logInfo('standings', { game_id: game.id });
       hub.broadcast(hub.event('standings', { ranking: scoreRows(db, game.id) }));
       return { ok: true };
     }
@@ -296,6 +302,7 @@ export async function liveRoutes(
         )
         .all(game.id) as { player_uuid: string; name: string; avatar_id: number; score: number }[];
       const top3 = ranking.slice(0, 3).map(({ name, avatar_id, score }) => ({ name, avatar_id, score }));
+      logInfo('podium — game ended', { game_id: game.id, players: ranking.length });
       hub.broadcastEach((playerUuid) => {
         const rank = playerUuid
           ? ranking.findIndex((row) => row.player_uuid === playerUuid) + 1
@@ -392,6 +399,14 @@ export async function liveRoutes(
       `INSERT INTO answer (game_id, question_id, participant_id, choice_id, answered_at, remaining_ms, points, position)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(game.id, questionId, participant.id, choice.id, isoNow(), remainingMs, points, position);
+    logInfo('answer recorded', {
+      game_id: game.id,
+      question_id: questionId,
+      position,
+      choice_id: choiceId,
+      correct: choice.is_correct === 1,
+      points,
+    });
     // E03-REQ-13 — the tick rides the open stream (INV-2: no polling). The
     // 1-based arrival order IS the answered count for this question.
     hub.broadcast(hub.event('answer_count', { answered: position }));
