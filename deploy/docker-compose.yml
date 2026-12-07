@@ -22,5 +22,24 @@ services:
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD missing — set it in .env}
     restart: unless-stopped
 
+  # Edge: terminates 80/443 for livit.venanciohugo.fr ONLY while
+  # la-chatte-a-dede-2 is stopped (its nginx owns these ports when running).
+  # Profile-gated so plain `docker compose up -d` never grabs the ports:
+  #   start: docker compose --profile edge up -d
+  #   retire: docker compose --profile edge down
+  edge:
+    image: nginx:1.27-alpine
+    profiles: ["edge"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx-edge.conf:/etc/nginx/conf.d/default.conf:ro
+      - /home/debian/quizzlivit/certbot/www:/var/www/html/certbot:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      - app
+    restart: unless-stopped
+
 volumes:
   quizz_data:
