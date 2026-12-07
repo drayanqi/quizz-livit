@@ -459,7 +459,7 @@ button.danger {
   display: block;
   width: 100%;
   height: auto;
-  border-radius: 50%;
+  border-radius: 24%;
 }
 
 .avatar-choice.on {
@@ -502,7 +502,7 @@ button.danger {
 .avatar-chip {
   width: 48px;
   height: 48px;
-  border-radius: 50%;
+  border-radius: 24%;
   flex-shrink: 0;
 }
 
