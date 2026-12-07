@@ -60,47 +60,63 @@ export function HostApp(): ReactNode {
   }, [load]);
 
   useEffect(() => {
-    const source = new EventSource('/api/stream?role=host');
-    const on = <T,>(
-      name: string,
-      apply: (data: T, current: HostGameView | null) => HostGameView | null,
-    ) => {
-      source.addEventListener(name, (event) => {
-        const data = JSON.parse((event as MessageEvent).data) as T;
-        setView((current) => apply(data, current));
+    // A non-200 response (deploy restart → 502) fails an EventSource for good:
+    // the spec stops the retry. Rebuild the stream after 3 s — the connect
+    // replay (game snapshot → load) reconciles whatever was missed while down.
+    let source: EventSource | null = null;
+    let revive: ReturnType<typeof setTimeout> | undefined;
+    const connect = () => {
+      source = new EventSource('/api/stream?role=host');
+      const on = <T,>(
+        name: string,
+        apply: (data: T, current: HostGameView | null) => HostGameView | null,
+      ) => {
+        source!.addEventListener(name, (event) => {
+          const data = JSON.parse((event as MessageEvent).data) as T;
+          setView((current) => apply(data, current));
+        });
+      };
+      on<GameSnapshot>('game', (snapshot, current) => {
+        // The snapshot carries no quiz content — refetch so a tab open across a
+        // game switch (new quiz) never projects stale questions.
+        void load();
+        return current ? { ...current, ...snapshot } : current;
       });
+      on<RosterEvent>('roster', (r, current) =>
+        current ? { ...current, players: r.players } : current,
+      );
+      on<QuestionOpenEvent>('question_open', (q, current) =>
+        current
+          ? {
+              ...current,
+              status: 'running',
+              phase: 'question',
+              question_index: q.index,
+              reveal_at: q.reveal_at,
+              correct_choice_id: undefined,
+            }
+          : current,
+      );
+      on<RevealEvent>('reveal', (r, current) =>
+        current ? { ...current, phase: 'reveal', correct_choice_id: r.correct_choice_id } : current,
+      );
+      on<StandingsEvent>('standings', (s, current) =>
+        current ? { ...current, phase: 'standings', scores: s.ranking } : current,
+      );
+      on<PodiumEvent>('podium', (_p, current) =>
+        current ? { ...current, status: 'ended', phase: 'podium' } : current,
+      );
+      source.onerror = () => {
+        if (source?.readyState === EventSource.CLOSED) {
+          revive = setTimeout(connect, 3000);
+        }
+      };
     };
-    on<GameSnapshot>('game', (snapshot, current) => {
-      // The snapshot carries no quiz content — refetch so a tab open across a
-      // game switch (new quiz) never projects stale questions.
-      void load();
-      return current ? { ...current, ...snapshot } : current;
-    });
-    on<RosterEvent>('roster', (r, current) =>
-      current ? { ...current, players: r.players } : current,
-    );
-    on<QuestionOpenEvent>('question_open', (q, current) =>
-      current
-        ? {
-            ...current,
-            status: 'running',
-            phase: 'question',
-            question_index: q.index,
-            reveal_at: q.reveal_at,
-            correct_choice_id: undefined,
-          }
-        : current,
-    );
-    on<RevealEvent>('reveal', (r, current) =>
-      current ? { ...current, phase: 'reveal', correct_choice_id: r.correct_choice_id } : current,
-    );
-    on<StandingsEvent>('standings', (s, current) =>
-      current ? { ...current, phase: 'standings', scores: s.ranking } : current,
-    );
-    on<PodiumEvent>('podium', (_p, current) =>
-      current ? { ...current, status: 'ended', phase: 'podium' } : current,
-    );
-    return () => source.close();
+    connect();
+    return () => {
+      clearTimeout(revive);
+      source?.close();
+    };
   }, [load]);
 
   const advance = useCallback(async () => {

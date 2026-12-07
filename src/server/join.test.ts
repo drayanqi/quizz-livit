@@ -6,7 +6,7 @@ import { dirname, join as joinPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { buildApp } from './app.ts';
-import { AVATAR_COUNT, avatarUrl, type ParticipantView, type PreloadQuiz, type RosterEvent } from '../shared/types.ts';
+import { AVATAR_COUNT, avatarUrl, type ParticipantView, type PlayerMe, type PreloadQuiz, type RosterEvent } from '../shared/types.ts';
 
 const PASSWORD = 'mot-de-passe-soiree';
 const UUID = '3fa85f64-5717-45c2-b3fc-2c963f66afa6';
@@ -151,6 +151,50 @@ test('no game in lobby refuses join, quiz and me with the French message (E02-RE
 
     const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID}` });
     assert.equal(me.statusCode, 409);
+  });
+});
+
+test('a refresh mid-game restores the seat instead of showing « aucune partie » (E03-REQ-24)', async () => {
+  await withApp(async ({ app, dir }) => {
+    const gameId = seedLobbyGame(dir);
+    const seated = await join(app, { player_uuid: UUID, name: 'Léa', avatar_id: 3 });
+    assert.equal(seated.statusCode, 201);
+    // The host started: the game is running, the phone refreshes.
+    new Database(joinPath(dir, 'quizz.db'))
+      .prepare("UPDATE game SET status = 'running', phase = 'question' WHERE id = ?")
+      .run(gameId);
+
+    const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID}` });
+    assert.equal(me.statusCode, 200, 'a running game still has a seat to restore');
+    assert.equal((me.json() as PlayerMe).game_status, 'running');
+
+    const quiz = await app.inject({ method: 'GET', url: '/api/game/quiz' });
+    assert.equal(quiz.statusCode, 200, 'the mid-game preload serves the same quiz');
+
+    // A stranger arriving mid-game cannot join — the truth, not « aucune partie ».
+    const late = await join(app, { player_uuid: '3fa85f64-5717-45c2-b3fc-2c963f66afa7', name: 'Zed', avatar_id: 4 });
+    assert.equal(late.statusCode, 409);
+    assert.equal(late.json().error.code, 'GAME_STARTED');
+
+    // An unknown uuid still falls through to the join form (404, not 409).
+    const stranger = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID.slice(0, -1)}7` });
+    assert.equal(stranger.statusCode, 404);
+  });
+});
+
+test('an ended game has nothing to restore — the host creates the next one (INV-4)', async () => {
+  await withApp(async ({ app, dir }) => {
+    const gameId = seedLobbyGame(dir);
+    await join(app, { player_uuid: UUID, name: 'Léa', avatar_id: 3 });
+    new Database(joinPath(dir, 'quizz.db'))
+      .prepare("UPDATE game SET status = 'ended', phase = 'podium' WHERE id = ?")
+      .run(gameId);
+
+    const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID}` });
+    assert.equal(me.statusCode, 409);
+    assert.equal(me.json().error.code, 'NO_OPEN_GAME');
+    const quiz = await app.inject({ method: 'GET', url: '/api/game/quiz' });
+    assert.equal(quiz.statusCode, 409);
   });
 });
 

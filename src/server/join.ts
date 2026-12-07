@@ -139,6 +139,13 @@ export async function joinRoutes(
   app.post('/api/join', async (req, reply) => {
     const game = lobbyGame(db);
     if (!game) {
+      // A running game exists: the truth beats « aucune partie ouverte ».
+      const running = latestGame(db);
+      if (running && running.status === 'running') {
+        return reply.code(409).send({
+          error: { code: 'GAME_STARTED', message: 'La partie est déjà lancée — on te garde pour la prochaine !' },
+        });
+      }
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
     const body = (req.body ?? {}) as { player_uuid?: unknown; name?: unknown; avatar_id?: unknown };
@@ -209,8 +216,11 @@ export async function joinRoutes(
         error: { code: 'INVALID_UUID', message: 'Identifiant de joueur invalide.' },
       });
     }
-    const game = lobbyGame(db);
-    if (!game) {
+    // A refresh mid-game must seat the phone back into the live view
+    // (E03-REQ-24): only a finished game has nothing to restore — the host
+    // is about to create the next one.
+    const game = latestGame(db);
+    if (!game || game.status === 'ended') {
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
     const view = participantView(db, game.id, playerUuid);
@@ -222,10 +232,12 @@ export async function joinRoutes(
     return { ...view, game_status: game.status };
   });
 
-  // E02-REQ-07 / INV-1 — the lobby preload payload.
+  // E02-REQ-07 / INV-1 — the lobby preload payload. Also serves a running
+  // game: a phone restoring mid-game (see /api/players/me) preloads the same
+  // quiz — choices only, the correct answer never rides along.
   app.get('/api/game/quiz', async (_req, reply) => {
-    const game = lobbyGame(db);
-    if (!game) {
+    const game = latestGame(db);
+    if (!game || game.status === 'ended') {
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
     const quiz = preloadQuiz(db, game.quiz_id);
