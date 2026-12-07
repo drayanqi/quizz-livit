@@ -69,3 +69,4 @@ Verify: In the editor, save a complete question with a photo and one without (th
 
 - Decision: 2026-12-07 — Photo over 2 Mo refused server-side, no downscaling (E01-REQ-14 as worded, Hugo « au plus simple »).
 - Decision: 2026-12-07 — The no-photo → LIVIT logo rule rides in E01-REQ-13; Sally's EXPERIENCE.md delta skipped by Hugo.
+- Status: 2026-12-07 — built by bmad-build-auto, merged via commit 2e2c99b.
