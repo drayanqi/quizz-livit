@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
+import { questionsRoutes } from './questions.ts';
 
 // E01-REQ-20: max 10 login attempts per minute, per client IP.
 const THROTTLE_MAX_ATTEMPTS = 10;
@@ -98,4 +99,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
       db.prepare(`SELECT ${QUIZ_COLUMNS} FROM quiz WHERE id = ?`).get(result.lastInsertRowid),
     );
   });
+
+  // Question endpoints (E01-S2) — registered inside this scope so the auth
+  // preHandler above guards them too.
+  await app.register(questionsRoutes, { db });
 }

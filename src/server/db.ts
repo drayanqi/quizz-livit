@@ -5,8 +5,7 @@ import { join } from 'node:path';
 /**
  * Opens the SQLite database (WAL mode, AD-4) and applies the schema as plain
  * SQL at startup — no migration tool (spine: Structural seed).
- * Tables are added per story: S1 owns `quiz`; S2/S3 will add question/choice
- * exactly as written in the E01 contract (contract.yaml).
+ * Columns exactly per the E01 contract (contract.yaml).
  */
 export function openDb(dataDir: string): Database.Database {
   mkdirSync(dataDir, { recursive: true });
@@ -19,6 +18,21 @@ export function openDb(dataDir: string): Database.Database {
       name TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS question (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      quiz_id INTEGER NOT NULL REFERENCES quiz(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      photo BLOB,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS choice (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      question_id INTEGER NOT NULL REFERENCES question(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      is_correct INTEGER NOT NULL
     );
   `);
   return db;

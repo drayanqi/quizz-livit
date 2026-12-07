@@ -6,9 +6,13 @@
   --ink-secondary: #b9a8d6;
   --ink-on-neon: #1a0733;
   --magenta: #ff2d9c;
+  --cyan: #35d0ff;
+  --gold: #ffc93c;
+  --orange: #ff9e1b;
   --danger: #ff4d6d;
   --radius-sm: 8px;
   --radius-md: 14px;
+  --radius-lg: 22px;
 }
 
 * {
@@ -136,4 +140,175 @@ a {
   color: var(--ink);
   font-weight: 700;
   text-decoration: none;
+}
+
+/* Question editor (E01-S2). */
+
+.q-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  padding: 24px;
+  margin-bottom: 24px;
+}
+
+.q-form h2,
+.preview h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.field-label {
+  color: var(--ink-secondary);
+  font-size: 15px;
+}
+
+.choice-row {
+  display: flex;
+  gap: 12px;
+}
+
+.mark {
+  width: 48px;
+  min-width: 48px;
+  padding: 0;
+  font-size: 20px;
+  border-radius: var(--radius-md);
+  color: var(--ink-on-neon);
+}
+
+.mark.on {
+  outline: 3px solid var(--ink);
+}
+
+.tile-1 {
+  background: var(--magenta);
+}
+
+.tile-2 {
+  background: var(--cyan);
+}
+
+.tile-3 {
+  background: var(--gold);
+}
+
+.tile-4 {
+  background: var(--orange);
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+.q-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.q-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+}
+
+.q-num {
+  color: var(--ink-secondary);
+  min-width: 24px;
+  text-align: right;
+}
+
+.q-thumb {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+}
+
+.q-thumb img,
+.q-thumb .livit-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.q-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.q-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.q-actions button {
+  padding: 0 16px;
+  min-height: 40px;
+}
+
+/* Player-view preview (E01-REQ-17) — photo or logo, text, four neon tiles. */
+
+.preview {
+  margin-bottom: 24px;
+  padding: 24px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.photo-frame {
+  background: var(--surface-base);
+  border-radius: var(--radius-lg);
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.photo-frame img {
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  object-fit: contain;
+}
+
+.photo-frame .livit-logo {
+  width: 160px;
+  height: 160px;
+}
+
+.q-display {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  color: var(--ink-on-neon);
+  font-weight: 800;
+  min-height: 64px;
 }

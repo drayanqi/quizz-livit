@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.ts';
 import { adminRoutes } from './admin.ts';
+import { mediaRoutes } from './questions.ts';
 
 const WEB_DIST_DEFAULT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -36,6 +37,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   await app.register(cookie);
   await app.register(adminRoutes, { db, adminPassword: opts.adminPassword });
+  // Photos are public (INV-1 lobby preload) — outside the admin scope, no cookie.
+  await app.register(mediaRoutes, { db });
 
   app.get('/health', async (_req, reply) => {
     return reply.type('text/plain').code(200).send('OK');

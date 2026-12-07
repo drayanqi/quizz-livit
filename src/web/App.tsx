@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import type { ErrorEnvelope, Quiz } from '../shared/types.ts';
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import type { ErrorEnvelope, Question, Quiz } from '../shared/types.ts';
+import { LivitLogo } from './LivitLogo.tsx';
 
 /**
  * Minimal path router — the SPA has three surfaces (/play, /host, /admin) and
@@ -22,13 +23,15 @@ function usePathNav(): { path: string; go: (to: string) => void } {
 /** Fetch helper: throws nothing, returns the JSON error envelope on failure. */
 async function api<T>(input: string, init?: RequestInit): Promise<T> {
   const res = await fetch(input, {
-    headers: init?.body ? { 'content-type': 'application/json' } : undefined,
+    // JSON only — a FormData body (photo upload) sets its own multipart header.
+    headers: typeof init?.body === 'string' ? { 'content-type': 'application/json' } : undefined,
     ...init,
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as ErrorEnvelope | null;
     throw new Error(body?.error.message ?? 'Erreur inattendue.');
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -226,7 +229,10 @@ function QuizList({ quizzes, go }: { quizzes: Quiz[]; go: (to: string) => void }
   );
 }
 
-/** Empty editor shell — questions arrive with story E01-S2. */
+/**
+ * The question editor (E01-S2): add/edit/delete questions, photo with LIVIT
+ * logo fallback, and a preview rendered as players see it (E01-REQ-17).
+ */
 function EditorShell({ quiz, go }: { quiz: Quiz | undefined; go: (to: string) => void }): ReactNode {
   if (!quiz) {
     return (
@@ -236,6 +242,103 @@ function EditorShell({ quiz, go }: { quiz: Quiz | undefined; go: (to: string) =>
       </main>
     );
   }
+  return <QuestionEditor quiz={quiz} go={go} />;
+}
+
+// Answer tiles pair color with a shape so color never carries meaning alone.
+const SHAPES = ['◆', '●', '▲', '■'];
+
+interface QuestionForm {
+  text: string;
+  choices: string[];
+  correct: number | null;
+  photo: File | null;
+}
+
+const EMPTY_FORM: QuestionForm = { text: '', choices: ['', '', '', ''], correct: null, photo: null };
+
+function QuestionEditor({ quiz, go }: { quiz: Quiz; go: (to: string) => void }): ReactNode {
+  const [questions, setQuestions] = useState<Question[] | null>(null);
+  const [editing, setEditing] = useState<Question | null>(null);
+  const [form, setForm] = useState<QuestionForm>(EMPTY_FORM);
+  const [previewing, setPreviewing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setQuestions(await api<Question[]>(`/admin/quizzes/${quiz.id}/questions`));
+  }, [quiz.id]);
+
+  useEffect(() => {
+    refresh().catch((err) => setError(err instanceof Error ? err.message : 'Erreur inattendue.'));
+  }, [refresh]);
+
+  const objectUrl = useMemo(
+    () => (form.photo ? URL.createObjectURL(form.photo) : null),
+    [form.photo],
+  );
+  useEffect(() => () => { if (objectUrl) URL.revokeObjectURL(objectUrl); }, [objectUrl]);
+  // The photo IS the question visual: new file > stored photo > LIVIT logo.
+  const photoUrl = objectUrl ?? (editing ? `/media/photos/${editing.id}` : null);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const url = `/admin/quizzes/${quiz.id}/questions${editing ? `/${editing.id}` : ''}`;
+      if (form.photo) {
+        const data = new FormData();
+        data.set('text', form.text);
+        form.choices.forEach((c, i) => data.set(`choice_${i}`, c));
+        data.set('correct', String(form.correct));
+        data.set('photo', form.photo);
+        await api<Question>(url, { method: editing ? 'PATCH' : 'POST', body: data });
+      } else {
+        await api<Question>(url, {
+          method: editing ? 'PATCH' : 'POST',
+          body: JSON.stringify({ text: form.text, choices: form.choices, correct: form.correct }),
+        });
+      }
+      setForm(EMPTY_FORM);
+      setEditing(null);
+      setPreviewing(false);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur inattendue.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const editQuestion = (q: Question) => {
+    setEditing(q);
+    setForm({
+      text: q.text,
+      choices: q.choices.map((c) => c.text),
+      correct: q.choices.findIndex((c) => c.is_correct),
+      photo: null,
+    });
+    setError(null);
+  };
+
+  const remove = async (q: Question) => {
+    setError(null);
+    try {
+      await api(`/admin/quizzes/${quiz.id}/questions/${q.id}`, { method: 'DELETE' });
+      if (editing?.id === q.id) {
+        setEditing(null);
+        setForm(EMPTY_FORM);
+      }
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur inattendue.');
+    }
+  };
+
+  const setChoice = (i: number, value: string) =>
+    setForm((f) => ({ ...f, choices: f.choices.map((c, j) => (j === i ? value : c)) }));
+
   return (
     <main className="page">
       <p>
@@ -250,10 +353,111 @@ function EditorShell({ quiz, go }: { quiz: Quiz | undefined; go: (to: string) =>
         </a>
       </p>
       <h1>{quiz.name}</h1>
-      <p className="empty">Aucune question pour l'instant.</p>
-      <button className="primary" disabled title="Les questions arrivent avec la prochaine étape">
-        Ajoute ta première question
-      </button>
+
+      <form className="q-form" onSubmit={save}>
+        <h2>{editing ? 'Modifier la question' : 'Nouvelle question'}</h2>
+        <label className="field-label" htmlFor="photo">Photo (facultative)</label>
+        <input
+          id="photo"
+          type="file"
+          accept="image/*"
+          onChange={(e) => setForm((f) => ({ ...f, photo: e.target.files?.[0] ?? null }))}
+        />
+        <input
+          value={form.text}
+          onChange={(e) => setForm((f) => ({ ...f, text: e.target.value }))}
+          placeholder="Écris ta question…"
+          aria-label="Question"
+        />
+        {form.choices.map((c, i) => (
+          <div key={i} className="choice-row">
+            <button
+              type="button"
+              className={`mark tile-${i + 1}${form.correct === i ? ' on' : ''}`}
+              onClick={() =>
+                setForm((f) => ({ ...f, correct: f.correct === i ? null : i }))
+              }
+              aria-pressed={form.correct === i}
+              aria-label={`Bonne réponse : réponse ${i + 1}`}
+              title="Marque la bonne réponse"
+            >
+              {SHAPES[i]}
+            </button>
+            <input
+              value={c}
+              onChange={(e) => setChoice(i, e.target.value)}
+              placeholder={`Réponse ${i + 1}`}
+              aria-label={`Réponse ${i + 1}`}
+            />
+          </div>
+        ))}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="row">
+          <button className="primary" disabled={busy}>
+            {editing ? 'Enregistrer' : 'Ajouter la question'}
+          </button>
+          <button type="button" onClick={() => setPreviewing((p) => !p)}>
+            {previewing ? 'Fermer l’aperçu' : 'Aperçu joueur'}
+          </button>
+          {editing && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setForm(EMPTY_FORM);
+                setError(null);
+              }}
+            >
+              Annuler
+            </button>
+          )}
+        </div>
+      </form>
+
+      {previewing && (
+        <section className="preview" aria-label="Aperçu joueur">
+          <div className="photo-frame">
+            {photoUrl ? <img src={photoUrl} alt="" /> : <LivitLogo />}
+          </div>
+          <p className="q-display">{form.text || 'Ta question s’affiche ici'}</p>
+          <div className="tiles">
+            {form.choices.map((c, i) => (
+              <div key={i} className={`tile tile-${i + 1}`}>
+                <span aria-hidden="true">{SHAPES[i]}</span>
+                <span>{c || `Réponse ${i + 1}`}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <h2>Questions {questions ? `(${questions.length})` : ''}</h2>
+      {questions && questions.length === 0 && (
+        <p className="empty">Aucune question pour l'instant. Ajoute ta première question !</p>
+      )}
+      <ul className="q-list">
+        {(questions ?? []).map((q) => (
+          <li key={q.id} className="q-row">
+            <span className="q-num">{q.position}</span>
+            <span className="q-thumb">
+              {q.has_photo ? <img src={`/media/photos/${q.id}`} alt="" /> : <LivitLogo />}
+            </span>
+            <span className="q-text">{q.text}</span>
+            <span className="q-actions">
+              <button type="button" onClick={() => editQuestion(q)}>
+                Modifier
+              </button>
+              <button type="button" className="danger" onClick={() => void remove(q)}>
+                Supprimer
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
     </main>
   );
 }
