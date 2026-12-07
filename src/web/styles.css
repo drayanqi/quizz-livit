@@ -506,6 +506,23 @@ button.danger {
   flex-shrink: 0;
 }
 
+/* End screen (E04-REQ-04): the player's own emoji + name above the rank. */
+.end-identity {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+}
+.end-identity .avatar-chip {
+  width: 56px;
+  height: 56px;
+}
+.end-identity .name {
+  font-size: 20px;
+  font-weight: 700;
+}
+
 /* Ready badge: grey « En attente… », then green « Prêt » (INV-1, never faked). */
 .badge {
   padding: 4px 12px;

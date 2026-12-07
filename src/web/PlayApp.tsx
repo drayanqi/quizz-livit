@@ -277,7 +277,7 @@ export function PlayApp(): ReactNode {
             <p>ton score est gardé</p>
           </div>
         )}
-        <EndScreen rank={end.rank} />
+        <EndScreen rank={end.rank} me={me} />
       </>
     );
   }
@@ -609,7 +609,7 @@ function LiveQuestion({
  * recap: the localStorage uuid keys /play/recap, nothing to retype (INV-5).
  * SPA navigation — App's usePathNav re-reads the path on popstate.
  */
-function EndScreen({ rank }: { rank: number | null }): ReactNode {
+function EndScreen({ rank, me }: { rank: number | null; me: ParticipantView | null }): ReactNode {
   const goRecap = () => {
     window.history.pushState(null, '', '/play/recap');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -617,7 +617,15 @@ function EndScreen({ rank }: { rank: number | null }): ReactNode {
   return (
     <main className="page play stub">
       <h1 className="wordmark">LIVIT</h1>
-      <p className="end-rank">{rank !== null ? `Tu termines ${ord(rank)} !` : 'C’est fini !'}</p>
+      {me && (
+        <p className="end-identity">
+          <img className="avatar-chip" src={avatarUrl(me.avatar_id)} alt="" />
+          <span className="name">{me.name}</span>
+        </p>
+      )}
+      <p className="end-rank">
+        {rank === 1 ? 'Tu as gagné !' : rank !== null ? `Tu termines ${ord(rank)} !` : 'C’est fini !'}
+      </p>
       <p className="empty">Bravo à tous !</p>
       <button className="primary" onClick={goRecap}>
         Voir mon récap
