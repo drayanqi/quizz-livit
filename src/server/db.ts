@@ -12,6 +12,9 @@ export function openDb(dataDir: string): Database.Database {
   mkdirSync(dataDir, { recursive: true });
   const db = new Database(join(dataDir, 'quizz.db'));
   db.pragma('journal_mode = WAL');
+  // FULL: every commit fsyncs. Write load is 40 answers per 15 s — trivial —
+  // and a container recreate (SIGKILL) must never lose committed content.
+  db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS quiz (
