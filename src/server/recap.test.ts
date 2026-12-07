@@ -668,3 +668,42 @@ test('the recap follows the latest played game, rank equal to its podium push (E
     }
   });
 });
+
+test('the recap rank counts correct answers only — « 1er = premier à avoir trouvé » (Hugo, 2026-12-07)', async () => {
+  const dir = tempDir('quizz-livit-recap-rank-');
+  const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  try {
+    const { quizId, questionIds, correctIds, wrongIds } = seedQuiz(dir);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    await join(app, UUID_B, 'Karim');
+    assert.equal((await startGame(app, created.host_token)).statusCode, 200);
+
+    // Léa taps a wrong choice first (arrival 1); Karim finds the answer second
+    // (arrival 2): his displayed rank is « 1er » — the count is over correct
+    // answers, not all taps. Two of two joined: the reveal fires by itself.
+    assert.equal(
+      (await answer(app, { player_uuid: UUID_A, question_id: questionIds[0], choice_id: wrongIds[0] }))
+        .statusCode,
+      200,
+    );
+    assert.equal(
+      (await answer(app, { player_uuid: UUID_B, question_id: questionIds[0], choice_id: correctIds[0] }))
+        .statusCode,
+      200,
+    );
+
+    const karim = await recap(app, UUID_B);
+    assert.equal(karim.statusCode, 200);
+    const karimBody = karim.json() as RecapPayload;
+    assert.equal(karimBody.questions[0].correct, true);
+    assert.equal(karimBody.questions[0].position_rank, 1);
+
+    // And a wrong answer keeps no rank at all.
+    const lea = await recap(app, UUID_A);
+    assert.equal((lea.json() as RecapPayload).questions[0].position_rank, null);
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

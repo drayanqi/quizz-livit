@@ -143,7 +143,8 @@ export interface PersonalResult {
   choice_id: number;
   correct: boolean;
   points: number;
-  position: number;
+  /** Arrival rank among the question's CORRECT answers (« 1er = premier à avoir trouvé »); null when wrong. */
+  position: number | null;
 }
 
 /** `answer_count` — the tick during a live question (E03-REQ-13, INV-2: it rides the open stream). */
@@ -207,7 +208,7 @@ export interface RecapQuestion {
   choice_id: number | null;
   /** null when missed. */
   correct: boolean | null;
-  /** Arrival rank, surfaced only on a correct answer (a wrong one shows « Raté — 0 pt »); null otherwise. */
+  /** Arrival rank among the question's correct answers; null when missed or wrong. */
   position_rank: number | null;
   /** 0 when missed. */
   points: number;

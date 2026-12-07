@@ -26,7 +26,7 @@ schema:                                   # extends the minimal game row created
 rules:
   - "QUESTION_DURATION_MS = 15 000. IF the window ends or every joined player has answered, THEN the server pushes the reveal (no dead time waiting for the clock)."
   - "Scoring: a correct answer earns 500 + round(500 * remaining_ms / 15 000) — between 500 and 1 000 points; a wrong or missing answer earns 0."
-  - "position = arrival order among that question's answers (1 = fastest); ties break by answer id."
+  - "position (the answer column) = arrival order among that question's answers (1 = fastest); ties break by answer id. The DISPLAYED rank — reveal result.position — counts correct answers only: « 1er = premier à avoir trouvé », null on a wrong answer (Hugo, 2026-12-07)."
   - "First answer stands: a second submission from the same player for the live question is refused (JSON error envelope)."
   - "An answer arriving after the question closed is refused and the question counts as missed — « Pas de réponse — 0 pt »; no answer row is written for a miss."
   - "Missed questions leave no row; the recap (E04) derives them as questions without one."
@@ -43,7 +43,7 @@ sse_events:                               # on the transport owned by E02 (GET /
   - "game          — full state snapshot { status, phase, question_index, scores } — source of truth for every (re)connect (AD-4 restart, drop recovery)"
   - "question_open — { index, opened_at, reveal_at } — content is already preloaded (INV-1); clients run the countdown locally"
   - "answer_count  — { answered } — tick during a live question (see the INV-2 reading below)"
-  - "reveal        — { index, correct_choice_id, result? } — result is personal per player connection: { choice_id, correct, points, position }; the host connection gets the aggregate"
+  - "reveal        — { index, correct_choice_id, result? } — result is personal per player connection: { choice_id, correct, points, position }; position = arrival rank among the question's CORRECT answers (null when wrong); the host connection gets the aggregate"
   - "standings     — { ranking: [{ name, avatar_id, score }] } — between questions, host screen"
   - "podium        — { top3: [{ name, avatar_id, score }], you: { rank } } — end of quiz; phones keep the rank for the recap CTA (E04)"
 

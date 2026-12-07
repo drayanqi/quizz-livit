@@ -591,7 +591,7 @@ function LiveQuestion({
         <div className={`result-banner ${live.result ? (live.result.correct ? 'ok' : 'ko') : 'miss'}`}>
           {live.result
             ? live.result.correct
-              ? `${ord(live.result.position)} — ${points(live.result.points)}`
+              ? `${ord(live.result.position ?? 0)} — ${points(live.result.points)}`
               : 'Raté — 0 pt'
             : 'Pas de réponse — 0 pt'}
         </div>

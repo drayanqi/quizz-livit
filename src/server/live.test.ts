@@ -740,11 +740,12 @@ test('the reveal fires by itself once every joined player has answered, with per
 
       const personal = await within(nextEvent(playerEvents, 'reveal'), 1000);
       const personalData = JSON.parse(personal.data) as RevealEvent;
+      // A wrong answer keeps no rank (Hugo, 2026-12-07: « Raté — 0 pt »).
       assert.deepEqual(personalData.result, {
         choice_id: choiceAt(dir, 1, 2),
         correct: false,
         points: 0,
-        position: 2,
+        position: null,
       });
 
       const aggregate = await within(nextEvent(hostEvents, 'reveal'), 1000);
@@ -759,6 +760,49 @@ test('the reveal fires by itself once every joined player has answered, with per
       // The hijacked requests would deadlock app.close() — drop the streams first.
       controller.abort();
       controllerB.abort();
+    }
+  });
+});
+
+test('the displayed rank counts correct answers only — « 1er = premier à avoir trouvé » (Hugo, 2026-12-07)', async () => {
+  await withServer(async ({ app, base, dir }) => {
+    const quizId = seedQuiz(dir, 1);
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    await join(app, UUID_B, 'Karim');
+
+    const controller = new AbortController();
+    try {
+      const stream = await fetch(`${base}/api/stream?player=${UUID_B}`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const events = sseReader(stream.body!);
+      await within(nextEvent(events, 'game'), 1000);
+      await startGame(app, created.host_token);
+      await within(nextEvent(events, 'question_open'), 1000);
+
+      // Léa taps a wrong choice first (arrival 1); Karim finds the answer
+      // second (arrival 2): his displayed rank is still « 1er » — the count
+      // is over correct answers, not all taps. Two of two joined players:
+      // the reveal fires by itself.
+      await answer(app, {
+        player_uuid: UUID_A,
+        question_id: quizFirstQuestionId(dir),
+        choice_id: choiceAt(dir, 1, 2),
+      });
+      await answer(app, {
+        player_uuid: UUID_B,
+        question_id: quizFirstQuestionId(dir),
+        choice_id: correctChoiceAt(dir, 1),
+      });
+      const reveal = await within(nextEvent(events, 'reveal'), 1000);
+      const data = JSON.parse(reveal.data) as RevealEvent;
+      assert.equal(data.result!.correct, true);
+      assert.equal(data.result!.position, 1);
+      assert.ok(data.result!.points >= 500);
+    } finally {
+      controller.abort();
     }
   });
 });
