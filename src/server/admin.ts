@@ -38,6 +38,9 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
 
   app.addHook('preHandler', async (req, reply) => {
     if (req.method === 'POST' && req.url === '/admin/login') return;
+    // The logs hatch is deliberately public: pulling it mid-evening must not
+    // need a login dance, and it leaks nothing but the ring buffer.
+    if (req.method === 'GET' && req.url === '/admin/logs') return;
     const sid = req.cookies.sid;
     const valid = sid && db.prepare('SELECT 1 FROM session WHERE sid = ?').get(sid);
     if (!valid) {
