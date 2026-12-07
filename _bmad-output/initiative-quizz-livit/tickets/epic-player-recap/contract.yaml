@@ -19,6 +19,11 @@ payload:
       correct: "boolean|null — null when missed"
       position_rank: "integer|null — arrival order among that question's CORRECT answers (E03's answer.position counted over correct rows); null when missed or wrong"
       points: integer                      # 0 when missed
+  standings:                               # everyone's final rank and score, best first (Hugo, 2026-12-07: the « classement complet »)
+    - rank: integer                        # 1 = best — same ordering as the podium push (E03-REQ-20)
+      name: text
+      avatar_id: integer
+      score: integer
 
 rules:
   - "One entry per question of the quiz, in quiz order — the missed ones render « Pas de réponse — 0 pt »."
@@ -29,3 +34,4 @@ rules:
 decision:
   - "Decision: 2026-12-07 (at Hugo's delegation) — 'position' in the recap means answer order (speed rank within the question), exactly what EXPERIENCE.md Flow 2 already shows (« 2e — 912 pts »). Settles the epic's open question."
   - "Decision: 2026-12-07 (Hugo) — the rank is only earned by finding the answer, and « 1er » means premier à avoir trouvé: position_rank counts correct answers only; a wrong answer shows « Raté — 0 pt » with no rank."
+  - "Decision: 2026-12-07 (Hugo) — the payload carries the full standings; the end screen gains « Voir le classement complet » (cyan, beside the magenta recap CTA) and the recap page hosts the same section at its bottom."
