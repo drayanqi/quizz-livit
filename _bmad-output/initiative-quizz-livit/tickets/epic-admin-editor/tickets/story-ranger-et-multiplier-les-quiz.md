@@ -56,3 +56,5 @@ Verify: Drag question 12 between questions 3 and 4 — the order sticks at once;
 ## Notes
 
 - Assumption: drag-and-drop uses a standard library widget rather than custom code; exact choice is build detail (Amelia's plan).
+- Decision: 2026-12-07 — built with native HTML5 drag and drop (armed ☰ handle), no new npm dependency — the story's "standard library widget" assumption resolves to the platform's own DnD.
+- Status: 2026-12-07 — built by bmad-build-auto, merged via commit 29b36c2.
