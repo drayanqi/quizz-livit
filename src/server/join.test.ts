@@ -225,6 +225,101 @@ test('a rejoin updates the row instead of duplicating it (contract identity.row)
   });
 });
 
+test('a returning player restores by uuid — nothing retyped (E02-REQ-05, E02-REQ-10)', async () => {
+  await withApp(async ({ app, dir }) => {
+    const gameId = seedLobbyGame(dir);
+    await join(app, { player_uuid: UUID, name: 'Léa', avatar_id: 3 });
+    await app.inject({ method: 'POST', url: '/api/players/me/ready', payload: { player_uuid: UUID } });
+
+    // The reload: one GET brings back identity and state — no join round-trip,
+    // no form (E02-REQ-05). The lobby waits for the same participant (E02-REQ-10).
+    const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID}` });
+    assert.equal(me.statusCode, 200);
+    assert.deepEqual(me.json(), {
+      game_id: gameId,
+      name: 'Léa',
+      avatar_id: 3,
+      ready: true,
+      game_status: 'lobby',
+    });
+  });
+});
+
+test('an unknown uuid is a fresh visit: 404 on restore, then a normal join (E02-REQ-05)', async () => {
+  await withApp(async ({ app, dir }) => {
+    seedLobbyGame(dir);
+    const stranger = '6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b';
+    const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${stranger}` });
+    assert.equal(me.statusCode, 404, 'a uuid the server never saw is not a ghost seat');
+    assert.equal(me.json().error.code, 'NOT_FOUND');
+    assert.match(me.json().error.message, /rejoint/, 'the message is French (INV-6)');
+
+    // The same stored uuid then joins normally — no state to clean up first.
+    const joined = await join(app, { player_uuid: stranger, name: 'Karim', avatar_id: 5 });
+    assert.equal(joined.statusCode, 201);
+    const db = new Database(joinPath(dir, 'quizz.db'));
+    try {
+      const count = db.prepare('SELECT COUNT(*) AS n FROM participant').get() as { n: number };
+      assert.equal(count.n, 1);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+/**
+ * Drop recovery at the API level: the client vanishes mid-lobby, then returns.
+ * Restore by uuid, a fresh EventSource (AD-3 — it reconnects by itself) sees
+ * the same single row, and the re-ready keeps exactly one participant.
+ */
+test('after a simulated drop the returning client restores with no duplicate row (E02-REQ-10)', async () => {
+  await withServer(async ({ app, base, dir }) => {
+    const gameId = seedLobbyGame(dir);
+    const post = (url: string, body: Record<string, unknown>) =>
+      fetch(`${base}${url}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    assert.equal((await post('/api/join', { player_uuid: UUID, name: 'Léa', avatar_id: 3 })).status, 201);
+    assert.equal((await post('/api/players/me/ready', { player_uuid: UUID })).status, 200);
+
+    // — the drop: the phone disappears, no more requests —
+
+    const me = await fetch(`${base}/api/players/me?player_uuid=${UUID}`);
+    assert.equal(me.status, 200, 'the restore answers before anything is retyped');
+    assert.deepEqual(await me.json(), {
+      game_id: gameId,
+      name: 'Léa',
+      avatar_id: 3,
+      ready: true,
+      game_status: 'lobby',
+    });
+
+    const controller = new AbortController();
+    const stream = await fetch(`${base}/api/stream?player=${UUID}`, {
+      signal: controller.signal,
+      headers: { accept: 'text/event-stream' },
+    });
+    const initial = await within(sseReader(stream.body!).next(), 1000);
+    assert.equal(initial.event, 'roster');
+    assert.deepEqual(JSON.parse(initial.data) as RosterEvent, {
+      players: [{ name: 'Léa', avatar_id: 3, ready: true }],
+    });
+
+    assert.equal((await post('/api/players/me/ready', { player_uuid: UUID })).status, 200, 'the re-ready is idempotent');
+    controller.abort();
+
+    const db = new Database(joinPath(dir, 'quizz.db'));
+    try {
+      const count = db.prepare('SELECT COUNT(*) AS n FROM participant').get() as { n: number };
+      assert.equal(count.n, 1, 'the return upserts nothing — one row per (game, uuid)');
+    } finally {
+      db.close();
+    }
+  });
+});
+
 test('the avatar set is exactly the 12 contracted SVGs (E02-REQ-04)', () => {
   const avatars = joinPath(dirname(fileURLToPath(import.meta.url)), '../../public/avatars');
   const files = readdirSync(avatars).filter((f) => f.endsWith('.svg')).sort();

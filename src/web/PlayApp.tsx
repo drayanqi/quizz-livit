@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from './api.ts';
 import { getOrCreatePlayerUuid } from './identity.ts';
-import { AVATAR_COUNT, avatarUrl, type ParticipantView, type PreloadQuiz, type RosterEvent } from '../shared/types.ts';
+import { AVATAR_COUNT, avatarUrl, type ParticipantView, type PlayerMe, type PreloadQuiz, type RosterEvent } from '../shared/types.ts';
 import { LivitLogo } from './LivitLogo.tsx';
 
 /**
@@ -16,23 +16,43 @@ export function PlayApp(): ReactNode {
   const [me, setMe] = useState<ParticipantView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // One call answers "is a game open?" (E02-REQ-11) and carries the whole
-  // preload payload (E02-REQ-07) — nothing else to fetch before the join form.
-  const checkGame = useCallback(async () => {
+  // E02-REQ-05 / E02-REQ-10 — restore first: a uuid the server knows skips the
+  // join form entirely (nothing retyped) and lands back in the lobby. A 404
+  // (unknown uuid — wiped DB, new event) is treated as a first visit; a 409 is
+  // the French no-game screen (E02-REQ-11).
+  const boot = useCallback(async () => {
     setError(null);
     try {
+      const restored = await api<PlayerMe>(`/api/players/me?player_uuid=${uuid}`);
+      setMe(restored);
       setQuiz(await api<PreloadQuiz>('/api/game/quiz'));
-      setState((s) => (s === 'lobby' ? s : 'join'));
+      // Same surface the join flow lands on — the URL follows the lobby.
+      window.history.replaceState(null, '', '/play/lobby');
+      setState('lobby');
+      return;
+    } catch (restoreErr) {
+      setMe(null);
+      if ((restoreErr as { code?: string }).code === 'NO_OPEN_GAME') {
+        setQuiz(null);
+        setState('no-game');
+        setError(restoreErr instanceof Error ? restoreErr.message : 'Erreur inattendue.');
+        return;
+      }
+      // Unknown uuid or a restore hiccup: the normal one-pass join.
+    }
+    try {
+      setQuiz(await api<PreloadQuiz>('/api/game/quiz'));
+      setState('join');
     } catch (err) {
       setQuiz(null);
       setState('no-game');
       setError(err instanceof Error ? err.message : 'Erreur inattendue.');
     }
-  }, []);
+  }, [uuid]);
 
   useEffect(() => {
-    void checkGame();
-  }, [checkGame]);
+    void boot();
+  }, [boot]);
 
   if (state === 'checking') {
     return (
@@ -47,7 +67,7 @@ export function PlayApp(): ReactNode {
       <main className="page play stub">
         <h1 className="wordmark">LIVIT</h1>
         <p className="empty">{error ?? 'Aucune partie n’est ouverte pour l’instant.'}</p>
-        <button onClick={() => void checkGame()}>Réessayer</button>
+        <button onClick={() => void boot()}>Réessayer</button>
       </main>
     );
   }
