@@ -14,7 +14,10 @@ const points = (score: number): string => `${score.toLocaleString('fr-FR')} pt${
 const resultLine = (q: RecapQuestion): string => {
   if (!q.answered) return 'Pas de réponse — 0 pt';
   // No rank without a correct answer (Hugo, 2026-12-07) — a wrong tap is 0 pt.
-  return q.correct ? `Bonne réponse — ${ord(q.position_rank ?? 0)}` : 'Raté — 0 pt';
+  // Points ride the same line as the live reveal does (« 2e — 912 pts »).
+  return q.correct
+    ? `Bonne réponse — ${ord(q.position_rank ?? 0)} — ${points(q.points)}`
+    : 'Raté — 0 pt';
 };
 
 /**
