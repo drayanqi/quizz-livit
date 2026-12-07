@@ -54,13 +54,13 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           script: mkdir -p /home/debian/quizzlivit/deploy
 
-      - name: Ship compose file and env template to VPS
+      - name: Ship compose file, edge conf and env template to VPS
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          source: "deploy/docker-compose.yml,deploy/.env.example"
+          source: "deploy/docker-compose.yml,deploy/nginx-edge.conf,deploy/.env.example"
           target: "/home/debian/quizzlivit/deploy/"
           strip_components: 1
 

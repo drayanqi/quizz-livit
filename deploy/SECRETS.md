@@ -29,18 +29,22 @@ gh secret set VPS_SSH_KEY  # private key matching a key authorized on the VPS
 - The deploy job's first ssh step also runs `mkdir -p` on that path, so a
   fresh VPS is covered too.
 
-## Public URL — livit.venanciohugo.fr (E02 territory, not blocking CI deploys)
+## Public URL — livit.venanciohugo.fr (done 2026-12-07, story E02-2.2)
 
-The app is reachable on the VPS at `127.0.0.1:3210` from the first deploy.
-Exposing the public URL is a one-time, cross-project change owned by
-epic-player-join (initiative touch point):
+The app is reachable on the VPS at `127.0.0.1:3210`; a profile-gated nginx
+edge terminates 80/443 for `livit.venanciohugo.fr` while la-chatte-a-dede-2
+is stopped:
 
-1. DNS: add an A record `livit.venanciohugo.fr` → 179.237.99.47.
-2. nginx: add a `server_name livit.venanciohugo.fr` pair (80 → ACME webroot +
-   redirect, 443 → proxy_pass `http://127.0.0.1:3210`) in la-chatte-a-dede-2's
-   nginx config, following its existing default.conf shape. The SSE route must
-   set `proxy_buffering off;` (AD-3).
-3. Certificate: `certbot certonly --webroot -w /home/debian/lachatadede/certbot/www
-   -d livit.venanciohugo.fr` on the host; the existing renewal hook reloads
-   that nginx. (Today la-chatte-a-dede-2 is stopped on the VPS — ports 80/443
-   are free; the quizz stack deliberately does NOT bind them, per AD-1.)
+```sh
+# on the VPS
+docker compose --project-directory /home/debian/quizzlivit/deploy --profile edge up -d
+```
+
+- DNS: A record `livit` → 179.237.99.47 (Infomaniak manager, TTL 300).
+- Certificate: `sudo certbot certonly --standalone -d livit.venanciohugo.fr`
+  (port 80 was free at issuance), then the renewal conf was switched to
+  webroot `/home/debian/quizzlivit/certbot/www` so renewals work through the
+  running edge; a renewal deploy hook reloads the edge nginx.
+- **When la-chatte-a-dede-2 comes back**: it owns 80/443 — first move the
+  livit vhost pair from `deploy/nginx-edge.conf` into its default.conf, then
+  retire this edge: `docker compose --profile edge down`.
