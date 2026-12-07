@@ -55,3 +55,4 @@ Verify: Join, reload the page — the form is skipped and the same identity is b
 
 - Decision: 2026-12-07 (at Hugo's delegation) — the mid-question restore (score kept, missed = 0, reconnect overlay) is verified in E03 S3, where the live game exists; E02-REQ-10's mechanics land here.
 - Assumption: one UUID per device browser profile is enough for 40 colleagues on their own phones (no shared devices expected).
+- Status: 2026-12-07 — built by bmad-build-auto, merged via commit 91b4ba1fec09f039fb135cfd6b76fedf57b6126c.
