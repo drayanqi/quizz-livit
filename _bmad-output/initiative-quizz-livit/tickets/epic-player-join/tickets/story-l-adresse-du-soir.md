@@ -53,6 +53,9 @@ Verify: From a phone on cellular, open https://livit.venanciohugo.fr/play — th
 
 ## Notes
 
+- Status: 2026-12-07 — DONE (built by the orchestrator + Hugo's DNS click): A record `livit` → 179.237.99.47 (Infomaniak, TTL 300); cert issued standalone then renewal switched to webroot `/home/debian/quizzlivit/certbot/www` with a reload hook; profile-gated nginx edge in the quizz compose stack serves 80/443 while la-chatte-a-dede-2 is stopped (retire + move vhost procedure in deploy/SECRETS.md). Verified live: https 200 + http 301 + SPA served.
+- Deviation from the settled contract: the edge is a quizz-livit Compose service (`profile: edge`), not a vhost in la-chatte's nginx — AD-1's premise (existing nginx edge running) was factually stale, Hugo chose the edge option 2026-12-07.
+
 - Decision: 2026-12-07 (at Hugo's delegation) — the vhost is a new conf file beside la-chatte-a-dede-2's existing nginx config, never a modification of its server blocks (AD-1: nothing existing gets taken down).
 - Decision: 2026-12-07 (at Hugo's delegation) — story is hitl for the DNS step only; nginx + certbot are SSH-executable steps documented in deploy/SECRETS.md.
 - Assumption: DNS propagation is quick enough that this story completes before the Wednesday rehearsal (spine timeline).
