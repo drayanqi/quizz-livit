@@ -12,8 +12,10 @@ import { createAvatar } from '@dicebear/core';
 import * as funEmoji from '@dicebear/fun-emoji';
 
 const COUNT = 24;
-// DESIGN.md neon accents — the emoji ride the app's own palette.
-const PALETTE = ['#ff2d9c', '#35d0ff', '#ffc93c', '#ff9e1b', '#ff4d6d', '#7c5cff', '#3ddc97', '#ff7a5c'];
+// DESIGN.md neon accents — the emoji ride the app's own palette. DiceBear
+// wants bare hex (no leading '#'): '#ff2d9c' would end up as an invalid
+// fill="##ff2d9c" and a transparent background.
+const PALETTE = ['ff2d9c', '35d0ff', 'ffc93c', 'ff9e1b', 'ff4d6d', '7c5cff', '3ddc97', 'ff7a5c'];
 
 const outDir = join(dirname(fileURLToPath(import.meta.url)), '../public/avatars');
 rmSync(outDir, { recursive: true, force: true });
