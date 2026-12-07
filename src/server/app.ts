@@ -8,6 +8,8 @@ import { openDb } from './db.ts';
 import { adminRoutes } from './admin.ts';
 import { mediaRoutes } from './questions.ts';
 import { joinRoutes } from './join.ts';
+import { liveRoutes } from './live.ts';
+import { createStreamHub } from './stream.ts';
 
 const WEB_DIST_DEFAULT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -40,12 +42,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await app.register(adminRoutes, { db, adminPassword: opts.adminPassword });
   // Photos are public (INV-1 lobby preload) — outside the admin scope, no cookie.
   await app.register(mediaRoutes, { db });
+  // One SSE hub shared by the join (E02) and live (E03) modules — one
+  // EventSource per client carries roster AND game events (AD-3).
+  const hub = createStreamHub(db);
   // Player join/lobby routes (E02) — unauthenticated by design (INV-5).
-  await app.register(joinRoutes, { db });
+  await app.register(joinRoutes, { db, hub });
+  // Live game routes (E03) — host token on the mutating calls (E03-REQ-19).
+  await app.register(liveRoutes, { db, hub });
 
   app.get('/health', async (_req, reply) => {
     return reply.type('text/plain').code(200).send('OK');
   });
+
+  // The bare domain confused the room: players are the primary audience, and
+  // they scan the QR — send them straight to /play (E03).
+  app.get('/', async (_req, reply) => reply.redirect('/play'));
 
   if (webDist && existsSync(webDist)) {
     await app.register(fastifyStatic, { root: webDist });
@@ -81,6 +92,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     });
   });
 
-  app.addHook('onClose', () => db.close());
+  app.addHook('onClose', () => {
+    hub.close();
+    db.close();
+  });
   return app;
 }

@@ -51,6 +51,32 @@ export function openDb(dataDir: string): Database.Database {
       joined_at TEXT NOT NULL,
       UNIQUE (game_id, player_uuid)
     );
+    CREATE TABLE IF NOT EXISTS answer (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id INTEGER NOT NULL REFERENCES game(id),
+      question_id INTEGER NOT NULL REFERENCES question(id),
+      participant_id INTEGER NOT NULL REFERENCES participant(id),
+      choice_id INTEGER NOT NULL REFERENCES choice(id),
+      answered_at TEXT NOT NULL,
+      remaining_ms INTEGER NOT NULL,
+      points INTEGER NOT NULL,
+      position INTEGER NOT NULL
+    );
   `);
+  // E03 additions (epic-live-game-loop/contract.yaml) — applied by ALTER so a
+  // database created by E02 keeps its data. `phase` is the advance step of the
+  // state machine; opened/reveal timestamps persist the 15 s window (AD-4).
+  const gameColumns = new Set(
+    (db.pragma('table_info(game)') as { name: string }[]).map((c) => c.name),
+  );
+  for (const [column, ddl] of Object.entries({
+    host_token: 'TEXT',
+    phase: "TEXT NOT NULL DEFAULT 'lobby'",
+    current_question_id: 'INTEGER REFERENCES question(id)',
+    question_opened_at: 'TEXT',
+    question_reveal_at: 'TEXT',
+  })) {
+    if (!gameColumns.has(column)) db.exec(`ALTER TABLE game ADD COLUMN ${column} ${ddl}`);
+  }
   return db;
 }

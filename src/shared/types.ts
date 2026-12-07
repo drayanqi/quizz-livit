@@ -93,3 +93,78 @@ export interface PreloadQuiz {
   name: string;
   questions: PreloadQuestion[];
 }
+
+// ── E03 — live game protocol (epic-live-game-loop/contract.yaml) ──
+
+/** E03-REQ-05 — the locked answer window, counted down locally by every client. */
+export const QUESTION_DURATION_MS = 15_000;
+
+/** The game row's coarse status — INV-4 keys on it (a new game only after `ended`). */
+export type GameStatus = 'lobby' | 'running' | 'ended';
+
+/** The advance step: one host keypress walks it one node forward. */
+export type GamePhase = 'lobby' | 'question' | 'reveal' | 'standings' | 'podium';
+
+/** One player's score line — standings, podium and the `game` snapshot all carry it. */
+export interface ScoreRow {
+  name: string;
+  avatar_id: number;
+  score: number;
+}
+
+/** The `game` SSE event — the full state snapshot, always first on (re)connect. */
+export interface GameSnapshot {
+  status: GameStatus;
+  phase: GamePhase;
+  /** 1-based position of the current question, null outside a question. */
+  question_index: number | null;
+  scores: ScoreRow[];
+}
+
+/** `question_open` — content is preloaded (INV-1); clients run the countdown locally. */
+export interface QuestionOpenEvent {
+  index: number;
+  /** ISO-8601 UTC */
+  opened_at: string;
+  /** opened_at + QUESTION_DURATION_MS, persisted so a restart can judge past-due */
+  reveal_at: string;
+}
+
+/** `reveal` — the single correct choice (INV-3); the personal `result` rides with story 3.2. */
+export interface RevealEvent {
+  index: number;
+  correct_choice_id: number;
+}
+
+/** `standings` — the full ranking, between questions. */
+export interface StandingsEvent {
+  ranking: ScoreRow[];
+}
+
+/** `podium` — end of quiz; the per-phone `you` rank rides with story 3.2. */
+export interface PodiumEvent {
+  top3: ScoreRow[];
+}
+
+/** GET /api/host/game — everything the projected host screen renders. Public read. */
+export interface HostGameView extends GameSnapshot {
+  players: RosterEvent['players'];
+  quiz: PreloadQuiz;
+  /** ISO-8601 UTC, set while a question is open — the timer's source of truth. */
+  reveal_at: string | null;
+  /** Present only once the current question is revealed (INV-3). */
+  correct_choice_id?: number;
+}
+
+/** GET /api/host/quizzes — the host setup picker (public read). */
+export interface HostQuizOption {
+  id: number;
+  name: string;
+  question_count: number;
+}
+
+/** POST /api/host/game — creation response; the token is returned only here (E03-REQ-02). */
+export interface HostGameCreated {
+  game_id: number;
+  host_token: string;
+}

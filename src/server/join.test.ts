@@ -301,8 +301,8 @@ test('after a simulated drop the returning client restores with no duplicate row
       signal: controller.signal,
       headers: { accept: 'text/event-stream' },
     });
-    const initial = await within(sseReader(stream.body!).next(), 1000);
-    assert.equal(initial.event, 'roster');
+    const events = sseReader(stream.body!);
+    const initial = await within(nextEvent(events, 'roster'), 1000);
     assert.deepEqual(JSON.parse(initial.data) as RosterEvent, {
       players: [{ name: 'Léa', avatar_id: 3, ready: true }],
     });
@@ -351,9 +351,9 @@ test('roster events land on the stream within one second of join and of ready (E
     assert.equal(stream.headers.get('x-accel-buffering'), 'no');
     const events = sseReader(stream.body!);
 
-    // First push: the initial roster on connect (players of the seeded game — none yet).
-    const initial = await within(events.next(), 1000);
-    assert.equal(initial.event, 'roster');
+    // First roster push on connect (players of the seeded game — none yet);
+    // the E03 `game` snapshot is sent before it on every connection.
+    const initial = await within(nextEvent(events, 'roster'), 1000);
     assert.equal((JSON.parse(initial.data) as RosterEvent).players.length, 0);
 
     let startedAt = Date.now();
@@ -363,7 +363,7 @@ test('roster events land on the stream within one second of join and of ready (E
       body: JSON.stringify({ player_uuid: UUID, name: 'Léa', avatar_id: 3 }),
     });
     assert.equal(joined.status, 201);
-    const joinEvent = await within(events.next(), 1000);
+    const joinEvent = await within(nextEvent(events, 'roster'), 1000);
     assert.ok(Date.now() - startedAt < 1000, 'the roster push must follow the join within 1 s');
     assert.equal(joinEvent.event, 'roster');
     const joinRoster = JSON.parse(joinEvent.data) as RosterEvent;
@@ -376,7 +376,7 @@ test('roster events land on the stream within one second of join and of ready (E
       body: JSON.stringify({ player_uuid: UUID }),
     });
     assert.equal(ready.status, 200);
-    const readyEvent = await within(events.next(), 1000);
+    const readyEvent = await within(nextEvent(events, 'roster'), 1000);
     assert.ok(Date.now() - startedAt < 1000, 'the roster push must follow the ready report within 1 s');
     const readyRoster = JSON.parse(readyEvent.data) as RosterEvent;
     assert.deepEqual(readyRoster.players, [{ name: 'Léa', avatar_id: 3, ready: true }]);
@@ -438,4 +438,15 @@ function sseReader(body: ReadableStream<Uint8Array>): { next(): Promise<{ event:
       }
     },
   };
+}
+
+/** The next event with the given name, skipping any others (e.g. the `game` snapshot). */
+async function nextEvent(
+  reader: ReturnType<typeof sseReader>,
+  name: string,
+): Promise<{ event: string; data: string }> {
+  for (;;) {
+    const event = await reader.next();
+    if (event.event === name) return event;
+  }
 }

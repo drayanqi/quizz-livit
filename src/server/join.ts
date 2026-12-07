@@ -1,13 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { Database } from 'better-sqlite3';
-import type { ServerResponse } from 'node:http';
-import { AVATAR_COUNT, PLAYER_UUID_RE } from '../shared/types.ts';
+import { AVATAR_COUNT, PLAYER_UUID_RE, type PreloadQuiz } from '../shared/types.ts';
+import { gameSnapshot, latestGame, type StreamHub } from './stream.ts';
 
 // E02 contract rules: name is required, 1..20 characters, no moderation.
 const NAME_MAX = 20;
-// AD-3 — one SSE connection per client; a comment ping keeps idle proxies
-// (nginx default proxy_read_timeout 60s) from eating a silent lobby stream.
-const PING_INTERVAL_MS = 25_000;
 
 const isoNow = () => new Date().toISOString();
 
@@ -29,60 +26,51 @@ function lobbyGame(db: Database): { id: number; quiz_id: number; status: string 
 }
 
 /**
+ * The lobby preload payload (E02-REQ-07), shared with the host view (E03):
+ * quiz name + every question with its 4 choices. The correct answer never
+ * rides along: is_correct reaches clients only in E03's reveal event.
+ */
+export function preloadQuiz(db: Database, quizId: number): PreloadQuiz | undefined {
+  const quiz = db.prepare('SELECT name FROM quiz WHERE id = ?').get(quizId) as
+    | { name: string }
+    | undefined;
+  if (!quiz) return undefined;
+  const questions = db
+    .prepare(
+      'SELECT id, position, text, photo IS NOT NULL AS has_photo FROM question WHERE quiz_id = ? ORDER BY position',
+    )
+    .all(quizId) as { id: number; position: number; text: string; has_photo: number }[];
+  const choices = db
+    .prepare(
+      'SELECT c.id, c.question_id, c.position, c.text FROM choice c JOIN question q ON q.id = c.question_id WHERE q.quiz_id = ? ORDER BY c.position',
+    )
+    .all(quizId) as { id: number; question_id: number; position: number; text: string }[];
+  return {
+    name: quiz.name,
+    questions: questions.map((q) => ({
+      id: q.id,
+      position: q.position,
+      text: q.text,
+      photo_url: q.has_photo === 1 ? `/media/photos/${q.id}` : null,
+      choices: choices
+        .filter((c) => c.question_id === q.id)
+        .map((c) => ({ id: c.id, position: c.position, text: c.text })),
+    })),
+  };
+}
+
+/**
  * Join module (E02): participant identity, join/ready/restore API, the quiz
  * preload payload and the one SSE transport (AD-3). Unauthenticated by design —
  * players are their localStorage UUID (INV-5); the admin guard never sees
- * these routes (plugin scope, like media).
+ * these routes (plugin scope, like media). The stream hub is shared with E03's
+ * live module so game events ride the same connection.
  */
-export async function joinRoutes(app: FastifyInstance, opts: { db: Database }): Promise<void> {
-  const { db } = opts;
-
-  // The hub: one hijacked raw response per connected client. E03's game
-  // events ride the same set (this story owns the transport).
-  const clients = new Set<ServerResponse>();
-
-  const send = (raw: ServerResponse, chunk: string): void => {
-    try {
-      raw.write(chunk);
-    } catch {
-      clients.delete(raw); // socket already gone; the close handler catches the rest
-    }
-  };
-
-  const rosterChunk = (db_: Database, gameId: number): string => {
-    const players = (
-      db_
-        .prepare(
-          'SELECT name, avatar_id, ready FROM participant WHERE game_id = ? ORDER BY joined_at, id',
-        )
-        .all(gameId) as { name: string; avatar_id: number; ready: number }[]
-    ).map((p) => ({ name: p.name, avatar_id: p.avatar_id, ready: p.ready === 1 }));
-    return `event: roster\ndata: ${JSON.stringify({ players })}\n\n`;
-  };
-
-  // E02-REQ-09 — the push happens the moment the row changes: well under one second.
-  const broadcastRoster = (gameId: number): void => {
-    if (clients.size === 0) return;
-    const chunk = rosterChunk(db, gameId);
-    for (const raw of clients) send(raw, chunk);
-  };
-
-  const ping = setInterval(() => {
-    for (const raw of clients) send(raw, ':ping\n\n');
-  }, PING_INTERVAL_MS);
-  ping.unref();
-
-  app.addHook('onClose', async () => {
-    clearInterval(ping);
-    for (const raw of clients) {
-      try {
-        raw.end();
-      } catch {
-        // already gone
-      }
-    }
-    clients.clear();
-  });
+export async function joinRoutes(
+  app: FastifyInstance,
+  opts: { db: Database; hub: StreamHub },
+): Promise<void> {
+  const { db, hub } = opts;
 
   // AD-3 / E02-REQ-14 — the stream itself must be unbuffered-friendly: proper
   // content-type, no content-length, flushed headers. The vhost sets
@@ -106,14 +94,18 @@ export async function joinRoutes(app: FastifyInstance, opts: { db: Database }): 
       'x-accel-buffering': 'no',
     });
     raw.flushHeaders();
-    clients.add(raw);
+    hub.clients.add(raw);
     raw.write('retry: 1000\n\n');
+    // E03 contract — a `game` snapshot is always sent first on (re)connect:
+    // the source of truth every client reconciles from (AD-4 restart, drops).
+    const game = latestGame(db);
+    if (game) hub.send(raw, hub.event('game', gameSnapshot(db, game)));
     // New connections get the current roster at once: EventSource cannot
     // replay a broadcast that fired before it connected.
-    const game = lobbyGame(db);
-    if (game) send(raw, rosterChunk(db, game.id));
+    const lobby = lobbyGame(db);
+    if (lobby) hub.send(raw, hub.rosterChunk(lobby.id));
     req.raw.on('close', () => {
-      clients.delete(raw);
+      hub.clients.delete(raw);
     });
   });
 
@@ -151,7 +143,8 @@ export async function joinRoutes(app: FastifyInstance, opts: { db: Database }): 
        ON CONFLICT (game_id, player_uuid)
        DO UPDATE SET name = excluded.name, avatar_id = excluded.avatar_id, ready = 0, joined_at = excluded.joined_at`,
     ).run(game.id, playerUuid, name, avatarId, isoNow());
-    broadcastRoster(game.id);
+    // E02-REQ-09 — the push happens the moment the row changes: well under one second.
+    hub.broadcastRoster(game.id);
     return reply.code(201).send(
       participantView(db, game.id, playerUuid),
     );
@@ -178,7 +171,7 @@ export async function joinRoutes(app: FastifyInstance, opts: { db: Database }): 
         error: { code: 'NOT_FOUND', message: 'Rejoins la partie avant de te déclarer prêt.' },
       });
     }
-    broadcastRoster(game.id);
+    hub.broadcastRoster(game.id);
     return { ...participantView(db, game.id, playerUuid), ready: true };
   });
 
@@ -204,43 +197,19 @@ export async function joinRoutes(app: FastifyInstance, opts: { db: Database }): 
     return { ...view, game_status: game.status };
   });
 
-  // E02-REQ-07 / INV-1 — the lobby preload payload. The correct answer never
-  // rides along: is_correct reaches clients only in E03's reveal event.
+  // E02-REQ-07 / INV-1 — the lobby preload payload.
   app.get('/api/game/quiz', async (_req, reply) => {
     const game = lobbyGame(db);
     if (!game) {
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
-    const quiz = db.prepare('SELECT name FROM quiz WHERE id = ?').get(game.quiz_id) as
-      | { name: string }
-      | undefined;
+    const quiz = preloadQuiz(db, game.quiz_id);
     if (!quiz) {
       return reply.code(404).send({
         error: { code: 'NOT_FOUND', message: 'Quiz introuvable.' },
       });
     }
-    const questions = db
-      .prepare(
-        'SELECT id, position, text, photo IS NOT NULL AS has_photo FROM question WHERE quiz_id = ? ORDER BY position',
-      )
-      .all(game.quiz_id) as { id: number; position: number; text: string; has_photo: number }[];
-    const choices = db
-      .prepare(
-        'SELECT c.id, c.question_id, c.position, c.text FROM choice c JOIN question q ON q.id = c.question_id WHERE q.quiz_id = ? ORDER BY c.position',
-      )
-      .all(game.quiz_id) as { id: number; question_id: number; position: number; text: string }[];
-    return {
-      name: quiz.name,
-      questions: questions.map((q) => ({
-        id: q.id,
-        position: q.position,
-        text: q.text,
-        photo_url: q.has_photo === 1 ? `/media/photos/${q.id}` : null,
-        choices: choices
-          .filter((c) => c.question_id === q.id)
-          .map((c) => ({ id: c.id, position: c.position, text: c.text })),
-      })),
-    };
+    return quiz;
   });
 
   /** The roster-ready view of one participant, or undefined when absent. */

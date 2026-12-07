@@ -2,6 +2,8 @@
 :root {
   --surface-base: #170b26;
   --surface-raised: #231238;
+  --stage-purple: #2a0e4f;
+  --stage-deep: #12071f;
   --ink: #ffffff;
   --ink-secondary: #b9a8d6;
   --ink-on-neon: #1a0733;
@@ -503,4 +505,316 @@ button.danger {
 .lobby-empty .livit-logo {
   width: 96px;
   height: 96px;
+}
+
+/* ── Host surface (E03) — the projected stage: big type, disco-dark, no clutter.
+   Read from 10 meters: if a size feels too big, it is still too small (DESIGN.md). */
+
+.stage-wrap {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(140vmax 90vmax at 50% -20%, var(--stage-purple), var(--stage-deep) 75%);
+}
+
+.stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 32px 48px;
+}
+
+.stage.center {
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+}
+
+.stage-title {
+  font-size: 56px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.stage-title.gold {
+  color: var(--gold);
+  font-size: 96px;
+}
+
+/* Setup picker — one tap creates the game. */
+.pick {
+  flex: 1;
+  min-height: 64px;
+  justify-content: space-between;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+  font-size: 20px;
+}
+
+.pick .count {
+  color: var(--ink-on-neon);
+  opacity: 0.65;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+/* Lobby: giant QR left, live roster right. */
+.lobby-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: auto minmax(320px, 480px);
+  gap: 48px;
+  align-items: start;
+  justify-content: center;
+  margin-bottom: 24px;
+}
+
+.lobby-qr {
+  text-align: center;
+}
+
+.qr {
+  width: min(56vh, 44vw);
+  height: auto;
+  background: #fff;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+}
+
+.qr-wait {
+  aspect-ratio: 1;
+  background: var(--surface-raised);
+}
+
+.lobby-count {
+  font-size: 28px;
+  font-weight: 800;
+  margin: 0 0 16px;
+}
+
+button.big {
+  min-height: 72px;
+  font-size: 28px;
+  padding: 0 64px;
+}
+
+.stage > button.big,
+.start-warn {
+  align-self: center;
+}
+
+.start-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  background: rgba(18, 7, 31, 0.85);
+  border: 2px solid var(--orange);
+  border-radius: var(--radius-md);
+  padding: 24px 32px;
+}
+
+.start-warn p {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.start-warn .row {
+  margin-bottom: 0;
+}
+
+/* Live question: photo left (~55%), text + tiles right, timer top-right. */
+.stage.live {
+  display: grid;
+  grid-template-columns: 55fr 45fr;
+  gap: 32px;
+  align-items: center;
+}
+
+.live-photo {
+  min-height: 55vh;
+  border: 3px solid var(--gold);
+}
+
+.live-photo img,
+.live-photo .livit-logo {
+  width: 100%;
+  height: 100%;
+  min-height: 55vh;
+  object-fit: contain;
+}
+
+.live-counter {
+  color: var(--ink-secondary);
+  font-size: 24px;
+  margin: 0 0 8px;
+}
+
+.live-question {
+  font-size: clamp(48px, 7vw, 96px);
+  font-weight: 800;
+  line-height: 1.1;
+  margin: 0 0 32px;
+}
+
+.live-tiles .tile {
+  font-size: 40px;
+  font-weight: 800;
+  min-height: 96px;
+  padding: 16px 24px;
+}
+
+.tile.correct {
+  outline: 6px solid var(--ink);
+}
+
+.tile.dim {
+  opacity: 0.25;
+}
+
+.timer {
+  position: fixed;
+  top: 16px;
+  right: 48px;
+  font-size: 120px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.timer.orange {
+  color: var(--orange);
+}
+
+/* Roster strip along the bottom (DESIGN.md). */
+.live-roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 12px 48px;
+  border-top: 1px solid rgba(185, 168, 214, 0.25);
+}
+
+.live-roster-player {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-secondary);
+  font-size: 14px;
+}
+
+.live-roster .avatar-chip {
+  width: 32px;
+  height: 32px;
+}
+
+/* Standings + podium. */
+.standings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: min(640px, 80vw);
+  font-size: 32px;
+}
+
+.standings li {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  background: rgba(18, 7, 31, 0.75);
+  border-radius: var(--radius-md);
+  padding: 8px 24px;
+}
+
+.standings .rank {
+  min-width: 48px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+}
+
+.standings .name {
+  flex: 1;
+}
+
+.standings .pts {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.standings.dimmed {
+  font-size: 22px;
+  opacity: 0.7;
+}
+
+.podium {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 24px;
+  align-items: flex-end;
+}
+
+.podium-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  background: var(--gold);
+  color: var(--ink-on-neon);
+  border-radius: var(--radius-lg);
+  padding: 32px 40px;
+  font-size: 36px;
+  font-weight: 800;
+  min-width: 220px;
+}
+
+.podium-step .rank {
+  font-size: 56px;
+}
+
+.podium-step .pts {
+  font-size: 24px;
+}
+
+.podium-step .avatar-chip {
+  width: 96px;
+  height: 96px;
+}
+
+.podium-step.step-1 {
+  font-size: 44px;
+  padding: 48px 56px;
+}
+
+/* Advance affordances: pill button bottom-right, hint bottom-left. */
+.advance {
+  position: fixed;
+  bottom: 24px;
+  right: 48px;
+  background: var(--magenta);
+  color: var(--ink-on-neon);
+  font-size: 20px;
+  z-index: 5;
+}
+
+.advance-hint {
+  position: fixed;
+  bottom: 24px;
+  left: 48px;
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 15px;
+}
+
+.stage-error {
+  position: fixed;
+  top: 16px;
+  left: 48px;
+  font-size: 20px;
 }

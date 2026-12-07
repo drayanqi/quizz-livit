@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Question, Quiz } from '../shared/types.ts';
 import { api } from './api.ts';
+import { HostApp } from './HostApp.tsx';
 import { LivitLogo } from './LivitLogo.tsx';
 import { PlayApp } from './PlayApp.tsx';
 
@@ -28,7 +29,7 @@ export function App(): ReactNode {
     return <PlayApp />;
   }
   if (path === '/host') {
-    return <Stub title="LIVIT" note="L'écran animateur arrive très vite !" />;
+    return <HostApp />;
   }
   if (path === '/admin' || path.startsWith('/admin/')) {
     return <AdminApp path={path} go={go} />;
