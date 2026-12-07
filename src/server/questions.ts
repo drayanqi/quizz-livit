@@ -246,11 +246,12 @@ export async function questionsRoutes(
       db.prepare(
         'UPDATE question SET text = ?, photo = COALESCE(?, photo) WHERE id = ?',
       ).run(parsed.text, parsed.photo, questionId);
-      db.prepare('DELETE FROM choice WHERE question_id = ?').run(questionId);
-      const choice = db.prepare(
-        'INSERT INTO choice (question_id, position, text, is_correct) VALUES (?, ?, ?, ?)',
+      // Choices update IN PLACE (positions 1..4 always exist): answer rows keep
+      // their choice ids — a played quiz stays editable (FK-safe, E03 answers).
+      const update = db.prepare(
+        'UPDATE choice SET text = ?, is_correct = ? WHERE question_id = ? AND position = ?',
       );
-      parsed.choices.forEach((c, i) => choice.run(questionId, i + 1, c, i === parsed.correct ? 1 : 0));
+      parsed.choices.forEach((c, i) => update.run(c, i === parsed.correct ? 1 : 0, questionId, i + 1));
     })();
     return questionWithChoices(db, questionId);
   });
