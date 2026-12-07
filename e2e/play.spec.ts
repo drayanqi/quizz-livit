@@ -12,18 +12,25 @@ let playerContext: BrowserContext;
 let player: Page;
 let hostToken = '';
 let playerUuid = '';
+const contexts: BrowserContext[] = [];
 
 test.beforeAll(async ({ browser }) => {
   const apiContext = await browser.newContext();
+  contexts.push(apiContext);
   api = apiContext.request;
   await loginAdmin(api);
   playerContext = await browser.newContext();
+  contexts.push(playerContext);
   player = await playerContext.newPage();
 });
 
+// Chrome caps live connections per host at 6 — every SSE stream counts, and
+// with workers:1 the browser is shared across files. Close everything so the
+// next file's streams don't starve.
 test.afterAll(async () => {
   // Leave no open game behind — the next file (and a rerun) starts clean.
-  if (hostToken) await endGame(api, hostToken);
+  if (hostToken) await endGame(api, hostToken); // while `api` is still open
+  await Promise.all(contexts.map((context) => context.close()));
 });
 
 test('aucune partie ouverte — l’écran français avec Réessayer', async ({ page }) => {

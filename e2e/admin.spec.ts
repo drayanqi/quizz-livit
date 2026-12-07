@@ -22,13 +22,23 @@ import {
 
 let api: APIRequestContext;
 let ui: Page;
+const contexts: BrowserContext[] = [];
 
 test.beforeAll(async ({ browser }) => {
   const apiContext = await browser.newContext();
+  contexts.push(apiContext);
   api = apiContext.request;
   await loginAdmin(api);
   const authed = await browser.newContext({ storageState: await api.storageState() });
+  contexts.push(authed);
   ui = await authed.newPage();
+});
+
+// Chrome caps live connections per host at 6 — every SSE stream counts, and
+// with workers:1 the browser is shared across files. Close everything so the
+// next file's streams don't starve.
+test.afterAll(async () => {
+  await Promise.all(contexts.map((context) => context.close()));
 });
 
 /** Gate login through the UI — the exact path an admin types (gate tests only). */
