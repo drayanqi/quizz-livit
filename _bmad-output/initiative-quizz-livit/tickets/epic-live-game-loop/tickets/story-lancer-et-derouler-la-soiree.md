@@ -79,3 +79,4 @@ Verify: Run a 3-question quiz end to end — start past stragglers behind the wa
 - Decision: 2026-12-07 (at Hugo's delegation) — the host screen stays open (no password gate, per E01's boundary that host routes stay open); mutating host calls carry the per-game host token instead. Settles the epic's open question « How is the host screen protected against a player opening the host URL? »: a player who opens /host can watch, but every start/advance call without the token is refused.
 - Decision: 2026-12-07 (at Hugo's delegation) — settles E01's forwarded open question: a quiz with no question cannot host a game (creation refused with a French message).
 - Decision: 2026-12-07 (at Hugo's delegation) — reveal fires when the window ends OR every joined player has answered: kills the dead wait after the 40th tap (spine's no-dead-time goal) without touching the locked 15 s window.
+- Status: 2026-12-07 — built by bmad-build-auto, merged via commit 1c2e577.
