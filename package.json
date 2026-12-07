@@ -10,6 +10,7 @@
     "dev:web": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "node --test \"src/**/*.test.ts\"",
+    "test:e2e": "playwright test",
     "start": "node src/server/index.ts"
   },
   "engines": {
@@ -24,6 +25,7 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.11",
     "@types/qrcode": "^1.5.6",

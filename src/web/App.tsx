@@ -231,6 +231,9 @@ function QuizList({
         body: JSON.stringify({ name: submitted }),
       });
       setName('');
+      // The editor resolves the quiz from this list's state: without the
+      // refresh it opens on « Quiz introuvable. » (the new id isn't cached yet).
+      await refresh();
       go(`/admin/quiz/${quiz.id}`);
     });
   };
