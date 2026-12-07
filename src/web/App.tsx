@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { ErrorEnvelope, Question, Quiz } from '../shared/types.ts';
 import { LivitLogo } from './LivitLogo.tsx';
 
@@ -111,7 +111,7 @@ function AdminApp({ path, go }: { path: string; go: (to: string) => void }): Rea
     const quiz = quizzes?.find((q) => q.id === route.id);
     return <EditorShell quiz={quiz} go={go} />;
   }
-  return <QuizList quizzes={quizzes ?? []} go={go} />;
+  return <QuizList quizzes={quizzes ?? []} go={go} refresh={refresh} />;
 }
 
 /** The shared-password gate (E01-REQ-01, E01-REQ-02). */
@@ -163,29 +163,121 @@ function Gate({ onAuthed }: { onAuthed: () => void }): ReactNode {
   );
 }
 
-/** The quiz list (E01-REQ-03, E01-REQ-04). */
-function QuizList({ quizzes, go }: { quizzes: Quiz[]; go: (to: string) => void }): ReactNode {
+/** In-app confirmation dialog (E01-REQ-07) — names what will be destroyed. */
+function ConfirmDialog({
+  title,
+  body,
+  onConfirm,
+  onCancel,
+  busy,
+}: {
+  title: string;
+  body: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+  busy: boolean;
+}): ReactNode {
+  return (
+    <div className="dialog-overlay" role="presentation" onClick={onCancel}>
+      <div
+        className="dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2>{title}</h2>
+        <p>{body}</p>
+        <div className="row">
+          <button className="danger" disabled={busy} onClick={onConfirm}>
+            Supprimer
+          </button>
+          <button autoFocus onClick={onCancel}>
+            Annuler
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The quiz list (E01-REQ-03..08): create, rename, duplicate, delete. */
+function QuizList({
+  quizzes,
+  go,
+  refresh,
+}: {
+  quizzes: Quiz[];
+  go: (to: string) => void;
+  refresh: () => Promise<void>;
+}): ReactNode {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [deleting, setDeleting] = useState<{ name: string; count: number; id: number } | null>(null);
 
-  const create = async (event: FormEvent) => {
-    event.preventDefault();
+  const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setError(null);
     try {
-      const quiz = await api<Quiz>('/admin/quizzes', {
-        method: 'POST',
-        body: JSON.stringify({ name }),
-      });
-      setName('');
-      go(`/admin/quiz/${quiz.id}`);
+      await action();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur inattendue.');
     } finally {
       setBusy(false);
     }
   };
+
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    const submitted = name;
+    await run(async () => {
+      const quiz = await api<Quiz>('/admin/quizzes', {
+        method: 'POST',
+        body: JSON.stringify({ name: submitted }),
+      });
+      setName('');
+      go(`/admin/quiz/${quiz.id}`);
+    });
+  };
+
+  // E01-REQ-07 — the confirmation names the quiz and its question count;
+  // the count comes from the existing questions endpoint (contract list
+  // response is fixed).
+  const askDelete = (quiz: Quiz) =>
+    void run(async () => {
+      const questions = await api<Question[]>(`/admin/quizzes/${quiz.id}/questions`);
+      setDeleting({ name: quiz.name, count: questions.length, id: quiz.id });
+    });
+
+  const confirmDelete = () => {
+    const target = deleting;
+    if (!target) return;
+    setDeleting(null);
+    void run(async () => {
+      await api(`/admin/quizzes/${target.id}`, { method: 'DELETE' });
+      await refresh();
+    });
+  };
+
+  const submitRename = (quizId: number) => {
+    void run(async () => {
+      await api(`/admin/quizzes/${quizId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: renameValue }),
+      });
+      setRenamingId(null);
+      await refresh();
+    });
+  };
+
+  const duplicate = (quiz: Quiz) =>
+    void run(async () => {
+      await api(`/admin/quizzes/${quiz.id}/duplicate`, { method: 'POST' });
+      await refresh();
+    });
 
   return (
     <main className="page">
@@ -211,19 +303,92 @@ function QuizList({ quizzes, go }: { quizzes: Quiz[]; go: (to: string) => void }
       ) : (
         <ul className="quiz-list">
           {quizzes.map((quiz) => (
-            <li key={quiz.id}>
-              <a
-                href={`/admin/quiz/${quiz.id}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  go(`/admin/quiz/${quiz.id}`);
-                }}
-              >
-                {quiz.name}
-              </a>
+            <li key={quiz.id} className="quiz-row">
+              {renamingId === quiz.id ? (
+                <form
+                  className="row rename-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitRename(quiz.id);
+                  }}
+                >
+                  <input
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    aria-label="Nouveau nom du quiz"
+                    autoFocus
+                  />
+                  <button
+                    className="primary"
+                    disabled={busy || renameValue.trim().length === 0}
+                  >
+                    Enregistrer
+                  </button>
+                  <button type="button" onClick={() => setRenamingId(null)}>
+                    Annuler
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <a
+                    href={`/admin/quiz/${quiz.id}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      go(`/admin/quiz/${quiz.id}`);
+                    }}
+                  >
+                    {quiz.name}
+                  </a>
+                  <span className="quiz-actions">
+                    <button
+                      type="button"
+                      title="Renommer"
+                      aria-label={`Renommer ${quiz.name}`}
+                      onClick={() => {
+                        setRenamingId(quiz.id);
+                        setRenameValue(quiz.name);
+                      }}
+                    >
+                      ✏️
+                    </button>
+                    <button
+                      type="button"
+                      title="Dupliquer"
+                      aria-label={`Dupliquer ${quiz.name}`}
+                      disabled={busy}
+                      onClick={() => duplicate(quiz)}
+                    >
+                      Dupliquer
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      title="Supprimer"
+                      aria-label={`Supprimer ${quiz.name}`}
+                      disabled={busy}
+                      onClick={() => askDelete(quiz)}
+                    >
+                      Supprimer
+                    </button>
+                  </span>
+                </>
+              )}
             </li>
           ))}
         </ul>
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title="Supprimer ce quiz ?"
+          body={
+            deleting.count === 0
+              ? `« ${deleting.name} » sera définitivement supprimé.`
+              : `« ${deleting.name} » et ses ${deleting.count} questions seront définitivement supprimés.`
+          }
+          busy={busy}
+          onConfirm={confirmDelete}
+          onCancel={() => setDeleting(null)}
+        />
       )}
     </main>
   );
@@ -264,6 +429,11 @@ function QuestionEditor({ quiz, go }: { quiz: Quiz; go: (to: string) => void }):
   const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // E01-REQ-16 — native HTML5 drag and drop; a drag only starts from the
+  // handle (armed on pointerdown), so text selection keeps working.
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [overId, setOverId] = useState<number | null>(null);
+  const dragArmed = useRef(false);
 
   const refresh = useCallback(async () => {
     setQuestions(await api<Question[]>(`/admin/quizzes/${quiz.id}/questions`));
@@ -338,6 +508,30 @@ function QuestionEditor({ quiz, go }: { quiz: Quiz; go: (to: string) => void }):
 
   const setChoice = (i: number, value: string) =>
     setForm((f) => ({ ...f, choices: f.choices.map((c, j) => (j === i ? value : c)) }));
+
+  // E01-REQ-16 — drop saves the new order at once: optimistic local move,
+  // one POST, refresh confirms (or reverts) — no separate save step.
+  const reorderTo = async (targetId: number) => {
+    if (dragId === null || dragId === targetId || !questions) return;
+    const dragged = questions.find((q) => q.id === dragId);
+    if (!dragged) return;
+    const next = questions.filter((q) => q.id !== dragId);
+    next.splice(next.findIndex((q) => q.id === targetId), 0, dragged);
+    setQuestions(next);
+    setDragId(null);
+    setOverId(null);
+    setError(null);
+    try {
+      await api(`/admin/quizzes/${quiz.id}/reorder`, {
+        method: 'POST',
+        body: JSON.stringify({ question_ids: next.map((q) => q.id) }),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur inattendue.');
+    }
+    // Confirms the new order — or reverts the optimistic one on failure.
+    await refresh().catch(() => {});
+  };
 
   return (
     <main className="page">
@@ -439,10 +633,50 @@ function QuestionEditor({ quiz, go }: { quiz: Quiz; go: (to: string) => void }):
       {questions && questions.length === 0 && (
         <p className="empty">Aucune question pour l'instant. Ajoute ta première question !</p>
       )}
+      {questions && questions.length > 1 && (
+        <p className="hint">Glisse la poignée ☰ pour ranger tes questions.</p>
+      )}
       <ul className="q-list">
-        {(questions ?? []).map((q) => (
-          <li key={q.id} className="q-row">
-            <span className="q-num">{q.position}</span>
+        {(questions ?? []).map((q, index) => (
+          <li
+            key={q.id}
+            className={`q-row${dragId !== null && overId === q.id && dragId !== q.id ? ' drop-target' : ''}`}
+            draggable
+            onDragStart={(e) => {
+              if (!dragArmed.current) {
+                e.preventDefault();
+                return;
+              }
+              setDragId(q.id);
+              e.dataTransfer.effectAllowed = 'move';
+            }}
+            onDragEnd={() => {
+              dragArmed.current = false;
+              setDragId(null);
+              setOverId(null);
+            }}
+            onDragOver={(e) => {
+              if (dragId !== null) {
+                e.preventDefault();
+                setOverId(q.id);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              void reorderTo(q.id);
+            }}
+          >
+            <span
+              className="drag-handle"
+              title="Glisse pour ranger"
+              aria-hidden="true"
+              onMouseDown={() => {
+                dragArmed.current = true;
+              }}
+            >
+              ☰
+            </span>
+            <span className="q-num">{index + 1}</span>
             <span className="q-thumb">
               {q.has_photo ? <img src={`/media/photos/${q.id}`} alt="" /> : <LivitLogo />}
             </span>

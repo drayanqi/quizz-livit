@@ -104,7 +104,7 @@ function fromJson(req: { body: unknown }): ParseResult {
 }
 
 /** Route params are strings; a non-numeric id is a 404, never a bind error. */
-function readId(value: string): number | null {
+export function readId(value: string): number | null {
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
 }
@@ -243,6 +243,38 @@ export async function questionsRoutes(
       parsed.choices.forEach((c, i) => choice.run(questionId, i + 1, c, i === parsed.correct ? 1 : 0));
     })();
     return questionWithChoices(db, questionId);
+  });
+
+  // E01-REQ-16 — apply the submitted order at once. The payload must be the
+  // full permutation of the quiz's question ids; renumbering 1..N densely is
+  // then guaranteed (epic boundary: the admin's client view is trusted).
+  app.post('/admin/quizzes/:quizId/reorder', async (req, reply) => {
+    const quizId = readId((req.params as { quizId: string }).quizId);
+    if (quizId === null || !db.prepare('SELECT id FROM quiz WHERE id = ?').get(quizId)) {
+      return reply.code(404).send({
+        error: { code: 'NOT_FOUND', message: 'Quiz introuvable.' },
+      });
+    }
+    const body = (req.body ?? {}) as { question_ids?: unknown };
+    const submitted = Array.isArray(body.question_ids) ? (body.question_ids as unknown[]) : [];
+    const current = db
+      .prepare('SELECT id FROM question WHERE quiz_id = ?')
+      .all(quizId) as { id: number }[];
+    const isFullPermutation =
+      submitted.length === current.length &&
+      submitted.every((id) => typeof id === 'number' && Number.isInteger(id)) &&
+      new Set(submitted as number[]).size === submitted.length &&
+      submitted.every((id) => current.some((q) => q.id === id));
+    if (!isFullPermutation) {
+      return reply.code(400).send({
+        error: { code: 'INVALID_ORDER', message: 'Ordre des questions invalide.' },
+      });
+    }
+    db.transaction(() => {
+      const update = db.prepare('UPDATE question SET position = ? WHERE id = ?');
+      (submitted as number[]).forEach((id, i) => update.run(i + 1, id));
+    })();
+    return reply.code(204).send();
   });
 
   // E01-REQ-18 — delete a question; its choices cascade and its photo goes with the row.

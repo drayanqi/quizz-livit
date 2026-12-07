@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
-import { questionsRoutes } from './questions.ts';
+import { questionsRoutes, readId } from './questions.ts';
 
 // E01-REQ-20: max 10 login attempts per minute, per client IP.
 const THROTTLE_MAX_ATTEMPTS = 10;
@@ -98,6 +98,97 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
     return reply.code(201).send(
       db.prepare(`SELECT ${QUIZ_COLUMNS} FROM quiz WHERE id = ?`).get(result.lastInsertRowid),
     );
+  });
+
+  // E01-REQ-05 — rename a quiz (same validation as create).
+  app.patch('/admin/quizzes/:quizId', async (req, reply) => {
+    const quizId = readId((req.params as { quizId: string }).quizId);
+    const existing =
+      quizId !== null
+        ? (db.prepare('SELECT id FROM quiz WHERE id = ?').get(quizId) as { id: number } | undefined)
+        : undefined;
+    if (!existing) {
+      return reply.code(404).send({
+        error: { code: 'NOT_FOUND', message: 'Quiz introuvable.' },
+      });
+    }
+    const body = (req.body ?? {}) as { name?: unknown };
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name) {
+      return reply.code(400).send({
+        error: { code: 'INVALID_NAME', message: 'Donne un nom à ton quiz.' },
+      });
+    }
+    db.prepare('UPDATE quiz SET name = ?, updated_at = ? WHERE id = ?').run(name, isoNow(), quizId);
+    return db.prepare(`SELECT ${QUIZ_COLUMNS} FROM quiz WHERE id = ?`).get(quizId);
+  });
+
+  // E01-REQ-06 — deep copy: questions keep their order, photo BLOBs and marks;
+  // choices keep their order and correct flag. One transaction, new ids.
+  app.post('/admin/quizzes/:quizId/duplicate', async (req, reply) => {
+    const quizId = readId((req.params as { quizId: string }).quizId);
+    const source =
+      quizId !== null
+        ? (db.prepare('SELECT name FROM quiz WHERE id = ?').get(quizId) as
+            | { name: string }
+            | undefined)
+        : undefined;
+    if (!source) {
+      return reply.code(404).send({
+        error: { code: 'NOT_FOUND', message: 'Quiz introuvable.' },
+      });
+    }
+    const copyId = db.transaction(() => {
+      const now = isoNow();
+      const copy = db
+        .prepare('INSERT INTO quiz (name, created_at, updated_at) VALUES (?, ?, ?)')
+        .run(`Copie de ${source.name}`, now, now);
+      const newQuizId = Number(copy.lastInsertRowid);
+      const insertQuestion = db.prepare(
+        'INSERT INTO question (quiz_id, position, text, photo, created_at) VALUES (?, ?, ?, ?, ?)',
+      );
+      const insertChoice = db.prepare(
+        'INSERT INTO choice (question_id, position, text, is_correct) VALUES (?, ?, ?, ?)',
+      );
+      const questions = db
+        .prepare(
+          'SELECT id, position, text, photo, created_at FROM question WHERE quiz_id = ? ORDER BY position',
+        )
+        .all(quizId) as {
+        id: number;
+        position: number;
+        text: string;
+        photo: Buffer | null;
+        created_at: string;
+      }[];
+      for (const q of questions) {
+        const newQuestion = insertQuestion.run(newQuizId, q.position, q.text, q.photo, q.created_at);
+        const newQuestionId = Number(newQuestion.lastInsertRowid);
+        const choices = db
+          .prepare('SELECT position, text, is_correct FROM choice WHERE question_id = ? ORDER BY position')
+          .all(q.id) as { position: number; text: string; is_correct: number }[];
+        for (const c of choices) {
+          insertChoice.run(newQuestionId, c.position, c.text, c.is_correct);
+        }
+      }
+      return newQuizId;
+    })();
+    return reply.code(201).send(
+      db.prepare(`SELECT ${QUIZ_COLUMNS} FROM quiz WHERE id = ?`).get(copyId),
+    );
+  });
+
+  // E01-REQ-08 — delete the quiz; questions, choices and photos cascade
+  // (foreign_keys ON in db.ts).
+  app.delete('/admin/quizzes/:quizId', async (req, reply) => {
+    const quizId = readId((req.params as { quizId: string }).quizId);
+    const info = quizId !== null ? db.prepare('DELETE FROM quiz WHERE id = ?').run(quizId) : null;
+    if (!info || info.changes === 0) {
+      return reply.code(404).send({
+        error: { code: 'NOT_FOUND', message: 'Quiz introuvable.' },
+      });
+    }
+    return reply.code(204).send();
   });
 
   // Question endpoints (E01-S2) — registered inside this scope so the auth

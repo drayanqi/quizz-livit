@@ -131,15 +131,98 @@ a {
   gap: 8px;
 }
 
-.quiz-list a {
-  display: block;
-  min-height: 48px;
-  padding: 12px 16px;
+/* Quiz list rows (E01-S3): the card is the row; actions sit beside the link. */
+.quiz-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  padding-right: 8px;
+}
+
+.quiz-row > a {
+  flex: 1;
+  min-height: 48px;
+  padding: 12px 0 12px 16px;
+  background: none;
   border-radius: var(--radius-md);
   color: var(--ink);
   font-weight: 700;
   text-decoration: none;
+}
+
+.quiz-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.quiz-actions button {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 15px;
+}
+
+.rename-form {
+  flex: 1;
+  align-items: center;
+  padding: 8px 0 8px 16px;
+  margin-bottom: 0;
+}
+
+/* Delete confirmation (E01-REQ-07) — scrim per DESIGN.md Stage Deep. */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 7, 31, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.dialog {
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  padding: 24px;
+  width: min(420px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.dialog p {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+
+.dialog .row {
+  margin-bottom: 0;
+  justify-content: flex-end;
+}
+
+/* Drag and drop (E01-REQ-16). */
+.hint {
+  color: var(--ink-secondary);
+  font-size: 15px;
+  margin: 4px 0 8px;
+}
+
+.drag-handle {
+  cursor: grab;
+  color: var(--ink-secondary);
+  padding: 0 2px;
+  user-select: none;
+}
+
+.q-row.drop-target {
+  outline: 2px dashed var(--magenta);
+  outline-offset: -2px;
 }
 
 /* Question editor (E01-S2). */
