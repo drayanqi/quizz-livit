@@ -160,18 +160,18 @@ a {
   gap: 4px;
 }
 
-/* The header row of the admin list — h1 left, discreet broom right. */
-.admin-head {
+/* The discreet logs broom — parked at the very bottom of the admin list. */
+.logs-foot {
+  margin-top: 48px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  justify-content: center;
 }
 
 .logs-btn {
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 12px;
-  font-size: 15px;
-  opacity: 0.5;
+  font-size: 13px;
+  opacity: 0.4;
 }
 
 .logs-btn:hover,

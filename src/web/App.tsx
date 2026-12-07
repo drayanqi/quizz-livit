@@ -285,23 +285,7 @@ function QuizList({
 
   return (
     <main className="page">
-      <div className="admin-head">
-        <h1>Mes quiz</h1>
-        <button
-          type="button"
-          className="logs-btn"
-          title="Vider les logs"
-          aria-label="Vider les logs"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              await api('/admin/logs', { method: 'DELETE' });
-            })
-          }
-        >
-          🧹
-        </button>
-      </div>
+      <h1>Mes quiz</h1>
       <form className="row" onSubmit={create}>
         <input
           value={name}
@@ -420,6 +404,20 @@ function QuizList({
           onCancel={() => setDeleting(null)}
         />
       )}
+      <p className="logs-foot">
+        <button
+          type="button"
+          className="logs-btn"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await api('/admin/logs', { method: 'DELETE' });
+            })
+          }
+        >
+          nettoyer les logs (hugo)
+        </button>
+      </p>
     </main>
   );
 }
