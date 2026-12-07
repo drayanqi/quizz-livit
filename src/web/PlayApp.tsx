@@ -119,99 +119,113 @@ export function PlayApp(): ReactNode {
   const seated = me !== null;
   useEffect(() => {
     if (!seated && !resync) return;
-    const source = new EventSource(`/api/stream?player=${uuid}`);
-    source.onopen = () => setReconnecting(false);
-    source.onerror = () => setReconnecting(true);
-    source.addEventListener('roster', (event) => {
-      setPlayers((JSON.parse((event as MessageEvent).data) as RosterEvent).players);
-    });
-    source.addEventListener('game', (event) => {
-      const snapshot = JSON.parse((event as MessageEvent).data) as GameSnapshot;
-      // Unseated resync (E04-REQ-05): the phone waits for its podium replay
-      // only — a mid-game reload keeps the French no-game screen, and a new
-      // game's lobby snapshot drops any end screen so Réessayer hands over
-      // to the join flow.
-      if (!seated) {
-        if (snapshot.phase === 'lobby') setEnd(null);
-        return;
-      }
-      // Standings change nothing — the personal reveal stays up between questions.
-      if (snapshot.phase === 'question' || snapshot.phase === 'reveal') {
-        // Every (re)connect re-sends the snapshot: a stream blip mid-question
-        // must not unlock a locked tile or zero the count — keep the state the
-        // phone already holds for this question; only a fresh or different
-        // question rebuilds it.
+    // Same revival as the host stream: a 502 (deploy restart) fails an
+    // EventSource permanently — without this, the reconnect overlay freezes
+    // and the resync listener dies with it.
+    let source: EventSource | null = null;
+    let revive: ReturnType<typeof setTimeout> | undefined;
+    const connect = () => {
+      source = new EventSource(`/api/stream?player=${uuid}`);
+      source.onopen = () => setReconnecting(false);
+      source.onerror = () => {
+        setReconnecting(true);
+        if (source?.readyState === EventSource.CLOSED) {
+          revive = setTimeout(connect, 3000);
+        }
+      };
+      const listen = <T,>(name: string, apply: (data: T) => void) => {
+        source!.addEventListener(name, (event) => {
+          apply(JSON.parse((event as MessageEvent).data) as T);
+        });
+      };
+      listen<RosterEvent>('roster', (data) => setPlayers(data.players));
+      listen<GameSnapshot>('game', (snapshot) => {
+        // Unseated resync (E04-REQ-05): the phone waits for its podium replay
+        // only — a mid-game reload keeps the French no-game screen, and a new
+        // game's lobby snapshot drops any end screen so Réessayer hands over
+        // to the join flow.
+        if (!seated) {
+          if (snapshot.phase === 'lobby') setEnd(null);
+          return;
+        }
+        // Standings change nothing — the personal reveal stays up between questions.
+        if (snapshot.phase === 'question' || snapshot.phase === 'reveal') {
+          // Every (re)connect re-sends the snapshot: a stream blip mid-question
+          // must not unlock a locked tile or zero the count — keep the state the
+          // phone already holds for this question; only a fresh or different
+          // question rebuilds it.
+          setLive((current) =>
+            current && current.index === (snapshot.question_index ?? 1)
+              ? current
+              : {
+                  index: snapshot.question_index ?? 1,
+                  revealAt: null,
+                  answered: 0,
+                  locked: null,
+                  error: null,
+                  revealed: false,
+                  correct: null,
+                  result: null,
+                },
+          );
+          window.history.replaceState(null, '', '/play/live');
+        } else if (snapshot.phase === 'podium') {
+          setLive(null);
+          setEnd((current) => current ?? { rank: null });
+        } else if (snapshot.phase === 'lobby') {
+          setLive(null);
+          setEnd(null);
+          window.history.replaceState(null, '', '/play/lobby');
+        }
+      });
+      listen<QuestionOpenEvent>('question_open', (open) => {
+        if (!seated) return; // the resync phone has no live state to drive
+        setEnd(null);
+        setLive({
+          index: open.index,
+          revealAt: open.reveal_at,
+          answered: 0,
+          locked: null,
+          error: null,
+          revealed: false,
+          correct: null,
+          result: null,
+        });
+        window.history.replaceState(null, '', '/play/live');
+      });
+      listen<AnswerCountEvent>('answer_count', ({ answered }) => {
+        setLive((current) => (current ? { ...current, answered } : current));
+      });
+      listen<RevealEvent>('reveal', (reveal) => {
+        if (!seated) return; // the resync phone has no live state to drive
+        // The connect-time replay can arrive with no live state at all (a phone
+        // (re)connecting during the standings) — rebuild from the event; a
+        // reveal for the question already on screen merges into it.
         setLive((current) =>
-          current && current.index === (snapshot.question_index ?? 1)
-            ? current
+          current && current.index === reveal.index
+            ? { ...current, revealed: true, correct: reveal.correct_choice_id, result: reveal.result ?? null }
             : {
-                index: snapshot.question_index ?? 1,
+                index: reveal.index,
                 revealAt: null,
                 answered: 0,
                 locked: null,
                 error: null,
-                revealed: false,
-                correct: null,
-                result: null,
+                revealed: true,
+                correct: reveal.correct_choice_id,
+                result: reveal.result ?? null,
               },
         );
-        window.history.replaceState(null, '', '/play/live');
-      } else if (snapshot.phase === 'podium') {
-        setLive(null);
-        setEnd((current) => current ?? { rank: null });
-      } else if (snapshot.phase === 'lobby') {
-        setLive(null);
-        setEnd(null);
-        window.history.replaceState(null, '', '/play/lobby');
-      }
-    });
-    source.addEventListener('question_open', (event) => {
-      if (!seated) return; // the resync phone has no live state to drive
-      const open = JSON.parse((event as MessageEvent).data) as QuestionOpenEvent;
-      setEnd(null);
-      setLive({
-        index: open.index,
-        revealAt: open.reveal_at,
-        answered: 0,
-        locked: null,
-        error: null,
-        revealed: false,
-        correct: null,
-        result: null,
       });
-      window.history.replaceState(null, '', '/play/live');
-    });
-    source.addEventListener('answer_count', (event) => {
-      const { answered } = JSON.parse((event as MessageEvent).data) as AnswerCountEvent;
-      setLive((current) => (current ? { ...current, answered } : current));
-    });
-    source.addEventListener('reveal', (event) => {
-      if (!seated) return; // the resync phone has no live state to drive
-      const reveal = JSON.parse((event as MessageEvent).data) as RevealEvent;
-      // The connect-time replay can arrive with no live state at all (a phone
-      // (re)connecting during the standings) — rebuild from the event; a
-      // reveal for the question already on screen merges into it.
-      setLive((current) =>
-        current && current.index === reveal.index
-          ? { ...current, revealed: true, correct: reveal.correct_choice_id, result: reveal.result ?? null }
-          : {
-              index: reveal.index,
-              revealAt: null,
-              answered: 0,
-              locked: null,
-              error: null,
-              revealed: true,
-              correct: reveal.correct_choice_id,
-              result: reveal.result ?? null,
-            },
-      );
-    });
-    source.addEventListener('podium', (event) => {
-      const podium = JSON.parse((event as MessageEvent).data) as PodiumEvent;
-      setLive(null);
-      setEnd({ rank: podium.you?.rank ?? null });
-    });
-    return () => source.close();
+      listen<PodiumEvent>('podium', (podium) => {
+        setLive(null);
+        setEnd({ rank: podium.you?.rank ?? null });
+      });
+    };
+    connect();
+    return () => {
+      clearTimeout(revive);
+      source?.close();
+    };
   }, [uuid, seated, resync]);
 
   // E03-REQ-07 — one tap locks optimistically and POSTs exactly once; a refusal
@@ -577,7 +591,7 @@ function LiveQuestion({
         <div className={`result-banner ${live.result ? (live.result.correct ? 'ok' : 'ko') : 'miss'}`}>
           {live.result
             ? live.result.correct
-              ? `${ord(live.result.position)} — ${points(live.result.points)}`
+              ? `${ord(live.result.position ?? 0)} — ${points(live.result.points)}`
               : 'Raté — 0 pt'
             : 'Pas de réponse — 0 pt'}
         </div>

@@ -189,11 +189,26 @@ const personalResult = (
     | { choice_id: number; points: number; position: number; is_correct: number }
     | undefined;
   if (!row) return undefined;
+  // Hugo, 2026-12-07: « 1er = premier à avoir trouvé » — the displayed rank
+  // counts correct answers only; a wrong tap keeps no rank (null).
+  const rank =
+    row.is_correct === 1
+      ? 1 +
+        (
+          db
+            .prepare(
+              `SELECT COUNT(*) AS n
+               FROM answer a2 JOIN choice c2 ON c2.id = a2.choice_id
+               WHERE a2.game_id = ? AND a2.question_id = ? AND a2.position < ? AND c2.is_correct = 1`,
+            )
+            .get(gameId, questionId, row.position) as { n: number }
+        ).n
+      : null;
   return {
     choice_id: row.choice_id,
     correct: row.is_correct === 1,
     points: row.points,
-    position: row.position,
+    position: rank,
   };
 };
 

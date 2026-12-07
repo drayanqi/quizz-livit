@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Database } from 'better-sqlite3';
 import { AVATAR_COUNT, PLAYER_UUID_RE, type PreloadQuiz } from '../shared/types.ts';
+import { logInfo } from './logger.ts';
 import { gameSnapshot, latestGame, podiumPayload, revealPayload, type StreamHub } from './stream.ts';
 
 // E02 contract rules: name is required, 1..20 characters, no moderation.
@@ -96,6 +97,7 @@ export async function joinRoutes(
     });
     raw.flushHeaders();
     hub.clients.add(raw);
+    logInfo('sse connect', { clients: hub.clients.size, role: isHost ? 'host' : 'player' });
     // E03 — the tag lets the hub address this phone personally (reveal `result`,
     // podium `you`); host and untagged watchers get the aggregate payloads.
     if (playerUuid !== null) hub.tagPlayer(raw, playerUuid);
@@ -112,7 +114,10 @@ export async function joinRoutes(
       // snapshot instead. One payload builder with the live broadcast.
       if (game.phase === 'reveal' || (game.phase === 'standings' && !isHost)) {
         const replay = revealPayload(db, game, playerUuid ?? undefined);
-        if (replay) hub.send(raw, hub.event('reveal', replay));
+        if (replay) {
+          hub.send(raw, hub.event('reveal', replay));
+          logInfo('sse replay reveal', { index: replay.index, role: isHost ? 'host' : 'player' });
+        }
       }
       // E04-REQ-05 — a (re)connect during the podium replays the push the same
       // way: the snapshot carries the phase but not the phone's rank, so the
@@ -131,6 +136,7 @@ export async function joinRoutes(
     req.raw.on('close', () => {
       hub.clients.delete(raw);
       hub.untagPlayer(raw);
+      logInfo('sse close', { clients: hub.clients.size, role: isHost ? 'host' : 'player' });
     });
   });
 
@@ -139,6 +145,13 @@ export async function joinRoutes(
   app.post('/api/join', async (req, reply) => {
     const game = lobbyGame(db);
     if (!game) {
+      // A running game exists: the truth beats « aucune partie ouverte ».
+      const running = latestGame(db);
+      if (running && running.status === 'running') {
+        return reply.code(409).send({
+          error: { code: 'GAME_STARTED', message: 'La partie est déjà lancée — on te garde pour la prochaine !' },
+        });
+      }
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
     const body = (req.body ?? {}) as { player_uuid?: unknown; name?: unknown; avatar_id?: unknown };
@@ -170,6 +183,7 @@ export async function joinRoutes(
     ).run(game.id, playerUuid, name, avatarId, isoNow());
     // E02-REQ-09 — the push happens the moment the row changes: well under one second.
     hub.broadcastRoster(game.id);
+    logInfo('player seated', { name: name, avatar_id: avatarId });
     return reply.code(201).send(
       participantView(db, game.id, playerUuid),
     );
@@ -209,8 +223,11 @@ export async function joinRoutes(
         error: { code: 'INVALID_UUID', message: 'Identifiant de joueur invalide.' },
       });
     }
-    const game = lobbyGame(db);
-    if (!game) {
+    // A refresh mid-game must seat the phone back into the live view
+    // (E03-REQ-24): only a finished game has nothing to restore — the host
+    // is about to create the next one.
+    const game = latestGame(db);
+    if (!game || game.status === 'ended') {
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
     const view = participantView(db, game.id, playerUuid);
@@ -222,10 +239,12 @@ export async function joinRoutes(
     return { ...view, game_status: game.status };
   });
 
-  // E02-REQ-07 / INV-1 — the lobby preload payload.
+  // E02-REQ-07 / INV-1 — the lobby preload payload. Also serves a running
+  // game: a phone restoring mid-game (see /api/players/me) preloads the same
+  // quiz — choices only, the correct answer never rides along.
   app.get('/api/game/quiz', async (_req, reply) => {
-    const game = lobbyGame(db);
-    if (!game) {
+    const game = latestGame(db);
+    if (!game || game.status === 'ended') {
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
     const quiz = preloadQuiz(db, game.quiz_id);

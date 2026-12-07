@@ -17,14 +17,15 @@ payload:
       answered: boolean
       choice_id: "integer|null — the picked choice when answered"
       correct: "boolean|null — null when missed"
-      position_rank: "integer|null — 1 = fastest answer of that question (E03's answer.position); null when missed"
+      position_rank: "integer|null — arrival order among that question's CORRECT answers (E03's answer.position counted over correct rows); null when missed or wrong"
       points: integer                      # 0 when missed
 
 rules:
   - "One entry per question of the quiz, in quiz order — the missed ones render « Pas de réponse — 0 pt »."
-  - "position_rank repeats E03's answer.position: arrival order among that question's answers (EXPERIENCE Flow 2: « 2e — 912 pts »)."
+  - "position_rank repeats E03's answer.position for correct answers only: arrival order among that question's CORRECT answers (EXPERIENCE Flow 2: « 2e — 912 pts »). A wrong answer keeps no rank and renders « Raté — 0 pt »."
   - "Read path only: everything derives from recorded answers (E03) and the quiz data model (E01) — no new tables, no new writes."
   - "Accessible any time after the game ends by reopening the URL — nothing retyped (INV-5)."
 
 decision:
   - "Decision: 2026-12-07 (at Hugo's delegation) — 'position' in the recap means answer order (speed rank within the question), exactly what EXPERIENCE.md Flow 2 already shows (« 2e — 912 pts »). Settles the epic's open question."
+  - "Decision: 2026-12-07 (Hugo) — the rank is only earned by finding the answer, and « 1er » means premier à avoir trouvé: position_rank counts correct answers only; a wrong answer shows « Raté — 0 pt » with no rank."

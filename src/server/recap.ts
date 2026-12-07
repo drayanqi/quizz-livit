@@ -62,7 +62,12 @@ export async function recapRoutes(
     const rows = db
       .prepare(
         `SELECT q.id AS question_id, q.position, q.text, q.photo IS NOT NULL AS has_photo,
-                a.choice_id, a.points, a.position AS answer_position, c.is_correct
+                a.choice_id, a.points, c.is_correct,
+                CASE WHEN c.is_correct = 1 THEN 1 + (
+                  SELECT COUNT(*) FROM answer a2
+                  JOIN choice c2 ON c2.id = a2.choice_id
+                  WHERE a2.game_id = ? AND a2.question_id = q.id AND a2.position < a.position AND c2.is_correct = 1
+                ) ELSE NULL END AS correct_rank
          FROM question q
          LEFT JOIN answer a
            ON a.question_id = q.id AND a.game_id = ? AND a.participant_id = ?
@@ -70,14 +75,14 @@ export async function recapRoutes(
          WHERE q.quiz_id = ?
          ORDER BY q.position`,
       )
-      .all(seat.game_id, seat.participant_id, seat.quiz_id) as {
+      .all(seat.game_id, seat.game_id, seat.participant_id, seat.quiz_id) as {
         question_id: number;
         position: number;
         text: string;
         has_photo: number;
         choice_id: number | null;
         points: number | null;
-        answer_position: number | null;
+        correct_rank: number | null;
         is_correct: number | null;
       }[];
     const questions: RecapQuestion[] = rows.map((row) => ({
@@ -88,7 +93,9 @@ export async function recapRoutes(
       answered: row.choice_id !== null,
       choice_id: row.choice_id,
       correct: row.is_correct === null ? null : row.is_correct === 1,
-      position_rank: row.answer_position,
+      // Hugo, 2026-12-07: « 1er = premier à avoir trouvé » — rank among
+      // correct answers only; a wrong or missed tap keeps no rank.
+      position_rank: row.correct_rank,
       points: row.points ?? 0,
     }));
     const payload: RecapPayload = {
