@@ -233,7 +233,7 @@ const hit = (
   index: number,
   choiceId: number,
   correct: boolean,
-  positionRank: number,
+  positionRank: number | null,
   points: number,
 ): RecapQuestion => ({
   question_id: questionIds[index],
@@ -378,7 +378,7 @@ test('the recap replays the played game question by question, read-only and rest
     assert.equal(lea.statusCode, 200);
     assert.deepEqual(lea.json(), payloadOf(quizId, 2, 967, [
       hit(questionIds, 0, correctIds[0], true, 1, 967),
-      hit(questionIds, 1, wrongIds[1], false, 2, 0),
+      hit(questionIds, 1, wrongIds[1], false, null, 0),
       miss(questionIds, 2),
     ]));
 
@@ -393,7 +393,7 @@ test('the recap replays the played game question by question, read-only and rest
     const anais = await recap(appA, UUID_C);
     assert.equal(anais.statusCode, 200);
     assert.deepEqual(anais.json(), payloadOf(quizId, 3, 0, [
-      hit(questionIds, 0, wrongIds[0], false, 3, 0),
+      hit(questionIds, 0, wrongIds[0], false, null, 0),
       miss(questionIds, 1),
       miss(questionIds, 2),
     ]));
@@ -644,7 +644,7 @@ test('the recap follows the latest played game, rank equal to its podium push (E
             answered: true,
             choice_id: second.wrongId,
             correct: false,
-            position_rank: 1,
+            position_rank: null,
             points: 0,
           },
         ],

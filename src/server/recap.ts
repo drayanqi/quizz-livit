@@ -88,7 +88,9 @@ export async function recapRoutes(
       answered: row.choice_id !== null,
       choice_id: row.choice_id,
       correct: row.is_correct === null ? null : row.is_correct === 1,
-      position_rank: row.answer_position,
+      // Hugo, 2026-12-07: a rank is only earned by finding the answer — a
+      // wrong tap keeps no « 2e », the recap shows « Raté — 0 pt ».
+      position_rank: row.is_correct === 1 ? row.answer_position : null,
       points: row.points ?? 0,
     }));
     const payload: RecapPayload = {

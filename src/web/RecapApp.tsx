@@ -13,8 +13,8 @@ const points = (score: number): string => `${score.toLocaleString('fr-FR')} pt${
 /** The card's result line — the reveal triad, replayed from the recorded answers. */
 const resultLine = (q: RecapQuestion): string => {
   if (!q.answered) return 'Pas de réponse — 0 pt';
-  const rank = ord(q.position_rank ?? 0);
-  return q.correct ? `Bonne réponse — ${rank}` : `Raté — ${rank}`;
+  // No rank without a correct answer (Hugo, 2026-12-07) — a wrong tap is 0 pt.
+  return q.correct ? `Bonne réponse — ${ord(q.position_rank ?? 0)}` : 'Raté — 0 pt';
 };
 
 /**

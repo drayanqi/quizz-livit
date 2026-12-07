@@ -207,7 +207,7 @@ export interface RecapQuestion {
   choice_id: number | null;
   /** null when missed. */
   correct: boolean | null;
-  /** 1 = fastest answer of that question (E03's answer.position); null when missed. */
+  /** Arrival rank, surfaced only on a correct answer (a wrong one shows « Raté — 0 pt »); null otherwise. */
   position_rank: number | null;
   /** 0 when missed. */
   points: number;
