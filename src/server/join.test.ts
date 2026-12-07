@@ -1,0 +1,346 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join as joinPath } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import { buildApp } from './app.ts';
+import { AVATAR_COUNT, avatarUrl, type ParticipantView, type PreloadQuiz, type RosterEvent } from '../shared/types.ts';
+
+const PASSWORD = 'mot-de-passe-soiree';
+const UUID = '3fa85f64-5717-45c2-b3fc-2c963f66afa6';
+
+interface Ctx {
+  app: Awaited<ReturnType<typeof buildApp>>;
+  dir: string;
+}
+
+/** Each test gets its own temp SQLite dir — fast, no polling, no shared state. */
+async function withApp(
+  fn: (ctx: Ctx) => Promise<void>,
+  opts: { webDist?: string } = {},
+): Promise<void> {
+  const dir = mkdtempSync(joinPath(tmpdir(), 'quizz-livit-join-'));
+  const app = await buildApp({
+    dataDir: dir,
+    adminPassword: PASSWORD,
+    webDist: opts.webDist ?? null,
+  });
+  try {
+    await fn({ app, dir });
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Seeds a quiz, `questionCount` questions (the first with a photo) and the
+ * lobby `game` row — shortcut per the story note: the host flow that creates
+ * it for real arrives with E03.
+ */
+function seedLobbyGame(dir: string, questionCount = 2): number {
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    const now = new Date().toISOString();
+    const quiz = db
+      .prepare('INSERT INTO quiz (name, created_at, updated_at) VALUES (?, ?, ?)')
+      .run('Quiz de la soirée', now, now);
+    const quizId = Number(quiz.lastInsertRowid);
+    const insertQuestion = db.prepare(
+      'INSERT INTO question (quiz_id, position, text, photo, created_at) VALUES (?, ?, ?, ?, ?)',
+    );
+    const insertChoice = db.prepare(
+      'INSERT INTO choice (question_id, position, text, is_correct) VALUES (?, ?, ?, ?)',
+    );
+    for (let i = 1; i <= questionCount; i += 1) {
+      const photo = i === 1 ? Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) : null;
+      const row = insertQuestion.run(quizId, i, `Question ${i}`, photo, now);
+      const questionId = Number(row.lastInsertRowid);
+      for (let j = 1; j <= 4; j += 1) insertChoice.run(questionId, j, `Réponse ${j}`, j === 1 ? 1 : 0);
+    }
+    const game = db
+      .prepare("INSERT INTO game (quiz_id, status, created_at) VALUES (?, 'lobby', ?)")
+      .run(quizId, now);
+    return Number(game.lastInsertRowid);
+  } finally {
+    db.close();
+  }
+}
+
+const join = (app: Ctx['app'], body: Record<string, unknown>) =>
+  app.inject({ method: 'POST', url: '/api/join', payload: body });
+
+test('opening /play serves the SPA directly, no room code (E02-REQ-01)', async () => {
+  const web = mkdtempSync(joinPath(tmpdir(), 'quizz-livit-web-'));
+  writeFileSync(joinPath(web, 'index.html'), '<!doctype html><title>LIVIT</title>spa-shell');
+  await withApp(
+    async ({ app }) => {
+      for (const url of ['/play', '/play/lobby']) {
+        const res = await app.inject({ method: 'GET', url, headers: { accept: 'text/html' } });
+        assert.equal(res.statusCode, 200, `${url} must serve the SPA shell`);
+        assert.ok(res.body.includes('spa-shell'), `${url} must carry the SPA, not a room code form`);
+      }
+    },
+    { webDist: web },
+  );
+  rmSync(web, { recursive: true, force: true });
+});
+
+test('one POST seats the player in the lobby, waiting (E02-REQ-03, E02-REQ-06)', async () => {
+  await withApp(async ({ app, dir }) => {
+    seedLobbyGame(dir);
+    const res = await join(app, { player_uuid: UUID, name: 'Léa', avatar_id: 3 });
+    assert.equal(res.statusCode, 201);
+    const participant = res.json() as ParticipantView;
+    assert.equal(participant.name, 'Léa');
+    assert.equal(participant.avatar_id, 3);
+    assert.equal(participant.ready, false, 'a fresh join waits — preload not reported yet (INV-1)');
+
+    const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID}` });
+    assert.equal(me.statusCode, 200);
+    assert.deepEqual(me.json(), {
+      game_id: participant.game_id,
+      name: 'Léa',
+      avatar_id: 3,
+      ready: false,
+      game_status: 'lobby',
+    });
+  });
+});
+
+test('the preload payload carries every question but never is_correct (E02-REQ-07)', async () => {
+  await withApp(async ({ app, dir }) => {
+    seedLobbyGame(dir);
+    const res = await app.inject({ method: 'GET', url: '/api/game/quiz' });
+    assert.equal(res.statusCode, 200);
+    const quiz = res.json() as PreloadQuiz;
+    assert.equal(quiz.name, 'Quiz de la soirée');
+    assert.equal(quiz.questions.length, 2);
+    const [withPhoto, withoutPhoto] = quiz.questions;
+    assert.equal(withPhoto.photo_url, `/media/photos/${withPhoto.id}`);
+    assert.equal(withoutPhoto.photo_url, null, 'photo-less questions fall back to the LIVIT logo');
+    for (const question of quiz.questions) {
+      assert.deepEqual(Object.keys(question).sort(), ['choices', 'id', 'photo_url', 'position', 'text']);
+      for (const choice of question.choices) {
+        assert.deepEqual(Object.keys(choice).sort(), ['id', 'position', 'text']);
+      }
+    }
+    assert.equal(
+      JSON.stringify(quiz).includes('is_correct'),
+      false,
+      'the correct answer reaches clients only in E03’s reveal event',
+    );
+    // The photo URL the client preloads must actually resolve (INV-1).
+    const photo = await app.inject({ method: 'GET', url: withPhoto.photo_url as string });
+    assert.equal(photo.statusCode, 200);
+  });
+});
+
+test('no game in lobby refuses join, quiz and me with the French message (E02-REQ-11)', async () => {
+  await withApp(async ({ app }) => {
+    const refused = await join(app, { player_uuid: UUID, name: 'Léa', avatar_id: 3 });
+    assert.equal(refused.statusCode, 409);
+    assert.equal(refused.json().error.code, 'NO_OPEN_GAME');
+    assert.match(refused.json().error.message, /Aucune partie/);
+
+    const quiz = await app.inject({ method: 'GET', url: '/api/game/quiz' });
+    assert.equal(quiz.statusCode, 409);
+    assert.equal(quiz.json().error.code, 'NO_OPEN_GAME');
+
+    const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID}` });
+    assert.equal(me.statusCode, 409);
+  });
+});
+
+test('the ready report flips the player to Prêt, unknown uuids are refused (E02-REQ-08)', async () => {
+  await withApp(async ({ app, dir }) => {
+    seedLobbyGame(dir);
+    await join(app, { player_uuid: UUID, name: 'Léa', avatar_id: 3 });
+
+    const ready = await app.inject({
+      method: 'POST',
+      url: '/api/players/me/ready',
+      payload: { player_uuid: UUID },
+    });
+    assert.equal(ready.statusCode, 200);
+    assert.equal((ready.json() as ParticipantView).ready, true);
+
+    const me = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID}` });
+    assert.equal((me.json() as { ready: boolean }).ready, true);
+
+    const stranger = await app.inject({
+      method: 'POST',
+      url: '/api/players/me/ready',
+      payload: { player_uuid: '6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b' },
+    });
+    assert.equal(stranger.statusCode, 404);
+    assert.equal(stranger.json().error.code, 'NOT_FOUND');
+  });
+});
+
+test('invalid names, avatars and uuids get the JSON envelope (E02 contract rules)', async () => {
+  await withApp(async ({ app, dir }) => {
+    seedLobbyGame(dir);
+    const cases: { body: Record<string, unknown>; code: string }[] = [
+      { body: { player_uuid: 'not-a-uuid', name: 'Léa', avatar_id: 3 }, code: 'INVALID_UUID' },
+      { body: { player_uuid: UUID, name: '', avatar_id: 3 }, code: 'INVALID_NAME' },
+      { body: { player_uuid: UUID, name: 'x'.repeat(21), avatar_id: 3 }, code: 'INVALID_NAME' },
+      { body: { player_uuid: UUID, name: 'Léa', avatar_id: 0 }, code: 'INVALID_AVATAR' },
+      { body: { player_uuid: UUID, name: 'Léa', avatar_id: 13 }, code: 'INVALID_AVATAR' },
+      { body: { player_uuid: UUID, name: 'Léa', avatar_id: '3' }, code: 'INVALID_AVATAR' },
+    ];
+    for (const { body, code } of cases) {
+      const res = await join(app, body);
+      assert.equal(res.statusCode, 400, JSON.stringify(body));
+      assert.equal(res.json().error.code, code);
+    }
+  });
+});
+
+test('a rejoin updates the row instead of duplicating it (contract identity.row)', async () => {
+  await withApp(async ({ app, dir }) => {
+    seedLobbyGame(dir);
+    await join(app, { player_uuid: UUID, name: 'Léa', avatar_id: 3 });
+    await app.inject({ method: 'POST', url: '/api/players/me/ready', payload: { player_uuid: UUID } });
+    const rejoin = await join(app, { player_uuid: UUID, name: 'Léa V.', avatar_id: 7 });
+    assert.equal(rejoin.statusCode, 201);
+
+    const db = new Database(joinPath(dir, 'quizz.db'));
+    try {
+      const count = db.prepare('SELECT COUNT(*) AS n FROM participant').get() as { n: number };
+      assert.equal(count.n, 1, 'one participant row per (game, uuid), never a duplicate');
+      const row = db.prepare('SELECT name, avatar_id, ready FROM participant').get() as {
+        name: string;
+        avatar_id: number;
+        ready: number;
+      };
+      assert.equal(row.name, 'Léa V.');
+      assert.equal(row.avatar_id, 7);
+      assert.equal(row.ready, 0, 'a rejoining client re-preloads before reporting ready (INV-1)');
+    } finally {
+      db.close();
+    }
+  });
+});
+
+test('the avatar set is exactly the 12 contracted SVGs (E02-REQ-04)', () => {
+  const avatars = joinPath(dirname(fileURLToPath(import.meta.url)), '../../public/avatars');
+  const files = readdirSync(avatars).filter((f) => f.endsWith('.svg')).sort();
+  assert.deepEqual(
+    files,
+    Array.from({ length: 12 }, (_, i) => `a${String(i + 1).padStart(2, '0')}.svg`),
+  );
+  assert.equal(AVATAR_COUNT, 12);
+  assert.equal(avatarUrl(3), '/avatars/a03.svg');
+  assert.equal(avatarUrl(12), '/avatars/a12.svg');
+});
+
+/**
+ * SSE needs a real socket — `inject` would wait for a stream that never ends.
+ * Events must land within one second of join AND of ready (E02-REQ-09).
+ */
+test('roster events land on the stream within one second of join and of ready (E02-REQ-09)', async () => {
+  await withServer(async ({ app, base, dir }) => {
+    seedLobbyGame(dir);
+    const controller = new AbortController();
+    const stream = await fetch(`${base}/api/stream?player=${UUID}`, {
+      signal: controller.signal,
+      headers: { accept: 'text/event-stream' },
+    });
+    assert.equal(stream.status, 200);
+    // Unbuffered-friendly (AD-3 / E02-REQ-14): proper type, no content-length.
+    assert.match(stream.headers.get('content-type') ?? '', /^text\/event-stream/);
+    assert.equal(stream.headers.get('content-length'), null);
+    assert.equal(stream.headers.get('x-accel-buffering'), 'no');
+    const events = sseReader(stream.body!);
+
+    // First push: the initial roster on connect (players of the seeded game — none yet).
+    const initial = await within(events.next(), 1000);
+    assert.equal(initial.event, 'roster');
+    assert.equal((JSON.parse(initial.data) as RosterEvent).players.length, 0);
+
+    let startedAt = Date.now();
+    const joined = await fetch(`${base}/api/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ player_uuid: UUID, name: 'Léa', avatar_id: 3 }),
+    });
+    assert.equal(joined.status, 201);
+    const joinEvent = await within(events.next(), 1000);
+    assert.ok(Date.now() - startedAt < 1000, 'the roster push must follow the join within 1 s');
+    assert.equal(joinEvent.event, 'roster');
+    const joinRoster = JSON.parse(joinEvent.data) as RosterEvent;
+    assert.deepEqual(joinRoster.players, [{ name: 'Léa', avatar_id: 3, ready: false }]);
+
+    startedAt = Date.now();
+    const ready = await fetch(`${base}/api/players/me/ready`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ player_uuid: UUID }),
+    });
+    assert.equal(ready.status, 200);
+    const readyEvent = await within(events.next(), 1000);
+    assert.ok(Date.now() - startedAt < 1000, 'the roster push must follow the ready report within 1 s');
+    const readyRoster = JSON.parse(readyEvent.data) as RosterEvent;
+    assert.deepEqual(readyRoster.players, [{ name: 'Léa', avatar_id: 3, ready: true }]);
+
+    controller.abort();
+  });
+});
+
+async function withServer(fn: (ctx: { app: Ctx['app']; base: string; dir: string }) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(joinPath(tmpdir(), 'quizz-livit-sse-'));
+  const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const address = app.server.address();
+  const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+  try {
+    await fn({ app, base, dir });
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Rejects if the event takes longer than `ms` — the one-second contract. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no event within ${ms} ms`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Reads SSE blocks from a fetch body, skipping comments and retry hints. */
+function sseReader(body: ReadableStream<Uint8Array>): { next(): Promise<{ event: string; data: string }> } {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  return {
+    async next(): Promise<{ event: string; data: string }> {
+      for (;;) {
+        const boundary = buffer.indexOf('\n\n');
+        if (boundary !== -1) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const event = /^event: (.*)$/m.exec(block)?.[1];
+          if (event === undefined) continue; // comment or retry hint
+          return { event, data: /^data: (.*)$/m.exec(block)?.[1] ?? '' };
+        }
+        const { value, done } = await reader.read();
+        if (done) throw new Error('stream ended');
+        buffer += decoder.decode(value, { stream: true });
+      }
+    },
+  };
+}

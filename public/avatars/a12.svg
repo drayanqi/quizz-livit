@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Boule disco">
+  <circle cx="32" cy="32" r="32" fill="#7C4DFF"/>
+  <path d="M32 15v34M15 32h34M20 21c7 6 17 6 24 0M20 43c7-6 17-6 24 0" stroke="#9B8CBB" stroke-width="1.6" fill="none"/>
+  <circle cx="32" cy="32" r="17" fill="#DAD2EC" fill-opacity="0.35"/>
+  <circle cx="32" cy="32" r="17" fill="none" stroke="#DAD2EC" stroke-width="2"/>
+  <path d="M51 10l1.2 3.8L56 15l-3.8 1.2L51 20l-1.2-3.8L46 15l3.8-1.2z" fill="#FFC93C"/>
+  <path d="M12 46l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" fill="#FF2D9C"/>
+</svg>

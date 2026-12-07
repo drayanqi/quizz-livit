@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { ErrorEnvelope, Question, Quiz } from '../shared/types.ts';
+import type { Question, Quiz } from '../shared/types.ts';
+import { api } from './api.ts';
 import { LivitLogo } from './LivitLogo.tsx';
+import { PlayApp } from './PlayApp.tsx';
 
 /**
  * Minimal path router — the SPA has three surfaces (/play, /host, /admin) and
@@ -20,25 +22,10 @@ function usePathNav(): { path: string; go: (to: string) => void } {
   return { path, go };
 }
 
-/** Fetch helper: throws nothing, returns the JSON error envelope on failure. */
-async function api<T>(input: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(input, {
-    // JSON only — a FormData body (photo upload) sets its own multipart header.
-    headers: typeof init?.body === 'string' ? { 'content-type': 'application/json' } : undefined,
-    ...init,
-  });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as ErrorEnvelope | null;
-    throw new Error(body?.error.message ?? 'Erreur inattendue.');
-  }
-  if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
-}
-
 export function App(): ReactNode {
   const { path, go } = usePathNav();
-  if (path === '/play') {
-    return <Stub title="LIVIT" note="L'écran joueur arrive très vite, prépare ton pseudo !" />;
+  if (path === '/play' || path === '/play/lobby') {
+    return <PlayApp />;
   }
   if (path === '/host') {
     return <Stub title="LIVIT" note="L'écran animateur arrive très vite !" />;

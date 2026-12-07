@@ -7,6 +7,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json vite.config.ts index.html ./
 COPY src/ ./src/
+# The avatar SVGs (E02) live in public/ — Vite copies it into dist/web.
+COPY public/ ./public/
 RUN npm run build
 
 # Stage 2 — one slim Node process serving the Fastify API and the built SPA.

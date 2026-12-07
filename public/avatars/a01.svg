@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Chien">
+  <circle cx="32" cy="32" r="32" fill="#FF9E1B"/>
+  <path d="M15 24c-6 1-8 13 0 16 2-6 5-11 9-14z" fill="#8A5A3B"/>
+  <path d="M49 24c6 1 8 13 0 16-2-6-5-11-9-14z" fill="#8A5A3B"/>
+  <circle cx="32" cy="34" r="16" fill="#C98A5B"/>
+  <ellipse cx="32" cy="41" rx="8.5" ry="6.5" fill="#F3D9B8"/>
+  <circle cx="25.5" cy="30" r="2.4" fill="#1A0733"/>
+  <circle cx="38.5" cy="30" r="2.4" fill="#1A0733"/>
+  <ellipse cx="32" cy="38.5" rx="3" ry="2.4" fill="#1A0733"/>
+  <path d="M32 41v2.5m0 0c-1 2.5-5 2.5-5.5-.5m5.5.5c1 2.5 5 2.5 5.5-.5" stroke="#1A0733" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+  <path d="M29.5 45.5c1 3.5 4.5 3 5.2-.5z" fill="#FF4D6D"/>
+</svg>

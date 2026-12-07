@@ -5,7 +5,8 @@ import { join } from 'node:path';
 /**
  * Opens the SQLite database (WAL mode, AD-4) and applies the schema as plain
  * SQL at startup — no migration tool (spine: Structural seed).
- * Columns exactly per the E01 contract (contract.yaml).
+ * Columns exactly per the contracts: E01 (quiz/question/choice) and E02
+ * (game/participant, epic-player-join/contract.yaml).
  */
 export function openDb(dataDir: string): Database.Database {
   mkdirSync(dataDir, { recursive: true });
@@ -33,6 +34,22 @@ export function openDb(dataDir: string): Database.Database {
       position INTEGER NOT NULL,
       text TEXT NOT NULL,
       is_correct INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS game (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      quiz_id INTEGER NOT NULL REFERENCES quiz(id),
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS participant (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id INTEGER NOT NULL REFERENCES game(id) ON DELETE CASCADE,
+      player_uuid TEXT NOT NULL,
+      name TEXT NOT NULL,
+      avatar_id INTEGER NOT NULL,
+      ready INTEGER NOT NULL DEFAULT 0,
+      joined_at TEXT NOT NULL,
+      UNIQUE (game_id, player_uuid)
     );
   `);
   return db;

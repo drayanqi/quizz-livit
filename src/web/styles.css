@@ -10,6 +10,7 @@
   --gold: #ffc93c;
   --orange: #ff9e1b;
   --danger: #ff4d6d;
+  --success: #3ddc84;
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 22px;
@@ -394,4 +395,112 @@ button.danger {
   color: var(--ink-on-neon);
   font-weight: 800;
   min-height: 64px;
+}
+
+/* Play surface (E02) — the 360–430px paddle (INV-7): one column, thumb-reach. */
+
+.page.play {
+  max-width: 430px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.play-head {
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.join-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  padding: 24px 16px;
+}
+
+/* Avatar picker (EXPERIENCE): grid of 12, tap to select, ring highlights. */
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.avatar-choice {
+  min-height: 0;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--surface-base);
+}
+
+.avatar-choice img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 50%;
+}
+
+.avatar-choice.on {
+  outline: 3px solid var(--magenta);
+}
+
+/* Roster row (DESIGN.md): avatar chip + name + state badge. */
+.roster {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.roster-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+}
+
+.roster-name {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.avatar-chip {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* Ready badge: grey « En attente… », then green « Prêt » (INV-1, never faked). */
+.badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  background: var(--surface-base);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.badge.ready {
+  background: var(--success);
+  color: var(--ink-on-neon);
+}
+
+.lobby-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.lobby-empty .livit-logo {
+  width: 96px;
+  height: 96px;
 }

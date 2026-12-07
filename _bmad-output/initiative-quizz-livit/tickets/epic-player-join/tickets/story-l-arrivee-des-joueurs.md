@@ -71,3 +71,4 @@ Verify: On a throttled browser, open the URL, join with a name and an avatar in 
 - Decision: 2026-12-07 (at Hugo's delegation) — the 12 avatars are locally authored, simple cartoonish SVGs (license-clean by construction) instead of downloaded assets; settles the initiative's avatar-licensing assumption.
 - Decision: 2026-12-07 (at Hugo's delegation) — the SSE transport `GET /api/stream` is owned by this story; E03's game events ride the same connection (AD-3: one EventSource per client).
 - shortcut: the lobby game row is seeded directly in SQLite for this story's tests; the host flow that creates it for real arrives with E03 — upgrade when E03 S1 lands.
+- Note: 2026-12-07 (build) — `GET /api/stream` is unbuffered-friendly by construction: `text/event-stream`, no content-length, headers flushed, `x-accel-buffering: no`, and a 25 s comment ping. The vhost side (`proxy_buffering off;`) stays with S2's E02-REQ-14.

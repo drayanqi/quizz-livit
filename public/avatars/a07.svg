@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Fantôme">
+  <circle cx="32" cy="32" r="32" fill="#FF9E1B"/>
+  <path d="M16 54V30a16 16 0 0 1 32 0v24l-5.4-4-5.3 4-5.3-4-5.3 4-5.4-4z" fill="#F4F0FF"/>
+  <ellipse cx="26" cy="30" rx="2.6" ry="4.2" fill="#1A0733"/>
+  <ellipse cx="38" cy="30" rx="2.6" ry="4.2" fill="#1A0733"/>
+  <ellipse cx="32" cy="39" rx="3.4" ry="4.4" fill="#1A0733"/>
+</svg>
