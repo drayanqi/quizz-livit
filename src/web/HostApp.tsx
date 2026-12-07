@@ -16,8 +16,9 @@ import { LivitLogo } from './LivitLogo.tsx';
 
 // The host token is issued once at game creation and kept in this tab's
 // session storage: a reload keeps the command, a second tab — or a player
-// watching /host — has none and stays read-only (E03-REQ-19).
-const TOKEN_KEY = 'livit:host-token';
+// watching /host — has none and stays read-only (E03-REQ-19). Exported for
+// the admin quiz list, whose « Jouer » hands this tab the command directly.
+export const TOKEN_KEY = 'livit:host-token';
 
 // Answer tiles pair color with a shape so color never carries meaning alone.
 const SHAPES = ['◆', '●', '▲', '■'];
