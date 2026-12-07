@@ -697,6 +697,20 @@ button.danger {
   font-weight: 400;
 }
 
+.pick-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* The visible launch affordance on each quiz row (the row itself is the button). */
+.pick .play {
+  background: var(--magenta);
+  color: var(--ink-on-neon);
+  border-radius: 999px;
+  padding: 8px 24px;
+}
+
 /* Lobby: giant QR left, live roster right. */
 .lobby-grid {
   flex: 1;
@@ -930,21 +944,23 @@ button.big {
   padding: 48px 56px;
 }
 
-/* Advance affordances: pill button bottom-right, hint bottom-left. */
+/* Advance affordances: hint bottom-left, pill bottom-right — in flow below the
+   roster strip so they never overlap it, whatever its height. */
+.advance-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 48px 16px;
+}
+
 .advance {
-  position: fixed;
-  bottom: 24px;
-  right: 48px;
   background: var(--magenta);
   color: var(--ink-on-neon);
   font-size: 20px;
-  z-index: 5;
 }
 
 .advance-hint {
-  position: fixed;
-  bottom: 24px;
-  left: 48px;
   margin: 0;
   color: var(--ink-secondary);
   font-size: 15px;
