@@ -136,3 +136,22 @@ test('GET /health returns 200 OK without a session', async () => {
     assert.equal(res.body, 'OK');
   });
 });
+
+test('a session survives an app restart — SQLite-backed, not in-memory', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quizz-livit-test-'));
+  try {
+    const first = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+    const cookie = await sessionCookie(first);
+    await first.close();
+
+    // A new container = a new process on the same volume: the admin must not
+    // have to re-login (deploys happen between two question edits).
+    const second = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+    const res = await second.inject({ url: '/admin/quizzes', headers: { cookie } });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.json(), []);
+    await second.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

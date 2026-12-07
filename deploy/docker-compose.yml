@@ -1,4 +1,8 @@
 # quizz-livit — production Docker Compose (AD-1)
+# Explicit project name: the directory is `deploy` and so is la-chatte's —
+# without this, both stacks share one Compose project and a `down` in one
+# would remove the other's containers.
+name: quizzlivit
 # Sibling stack beside la-chatte-a-dede-2 on venanciohugo.fr. The app image is
 # built in CI (GHCR) and pulled here — the VPS never builds anything. All tags
 # share IMAGE_TAG, so a rollback is one variable:

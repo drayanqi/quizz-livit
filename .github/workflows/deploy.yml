@@ -102,6 +102,15 @@ jobs:
             echo "=== Restarting app ==="
             docker compose up -d
 
+            echo "=== Refreshing the edge if it runs ==="
+            # The edge's nginx conf is a file bind-mount: scp replaces the file
+            # (new inode) and the container keeps serving the old one — only a
+            # recreate re-reads it. Guarded so a retired edge never starts
+            # here (la-chatte owns 80/443 when it returns).
+            if docker ps --format '{{.Names}}' | grep -q '^quizzlivit-edge-1$'; then
+              docker compose --project-directory /home/debian/quizzlivit/deploy --profile edge up -d --force-recreate edge
+            fi
+
             echo "=== Health check ==="
             # Generous window: the pull and a cold container start must fit
             # inside it (a too-tight loop failed a healthy deploy once).

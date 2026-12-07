@@ -26,18 +26,20 @@ export interface AdminOptions {
  * Encapsulated as a plugin so the auth preHandler guards only these routes —
  * media and future player routes stay open (epic boundary).
  *
- * Sessions and throttle windows live in memory: one process, one evening
- * (AD-4). A restart costs the admin one re-login — accepted.
+ * Sessions live in SQLite (the `session` table): every merge deploys a new
+ * container and an in-memory Set used to log the admin out mid-editing.
+ * The throttle window stays in memory: one process, worst case it resets on
+ * a deploy — a 10/min cap is not a security boundary worth persisting.
  */
 export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Promise<void> {
   const { db, adminPassword } = opts;
-  const sessions = new Set<string>();
   const attempts = new Map<string, Attempt>();
 
   app.addHook('preHandler', async (req, reply) => {
     if (req.method === 'POST' && req.url === '/admin/login') return;
     const sid = req.cookies.sid;
-    if (!sid || !sessions.has(sid)) {
+    const valid = sid && db.prepare('SELECT 1 FROM session WHERE sid = ?').get(sid);
+    if (!valid) {
       await reply.code(401).send({
         error: { code: 'UNAUTHORIZED', message: 'Connecte-toi pour accéder à cet espace.' },
       });
@@ -70,7 +72,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
     }
 
     const sid = randomBytes(32).toString('hex');
-    sessions.add(sid);
+    db.prepare('INSERT INTO session (sid, created_at) VALUES (?, ?)').run(sid, isoNow());
     return reply
       .setCookie('sid', sid, { httpOnly: true, sameSite: 'lax', path: '/' })
       .code(200)

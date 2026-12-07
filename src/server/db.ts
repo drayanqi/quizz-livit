@@ -35,6 +35,10 @@ export function openDb(dataDir: string): Database.Database {
       text TEXT NOT NULL,
       is_correct INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS session (
+      sid TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS game (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       quiz_id INTEGER NOT NULL REFERENCES quiz(id),

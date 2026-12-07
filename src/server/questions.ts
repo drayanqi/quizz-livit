@@ -4,6 +4,10 @@ import type { Database } from 'better-sqlite3';
 
 // E01-REQ-14 (Hugo, 2026-12-07): photos over 2 Mo refused server-side, no downscaling.
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+/** 2 Mo photo + multipart/form overhead, above Fastify's 1 MiB default — the
+ * route's own French 2 Mo check must govern, never the framework body limit
+ * (a 413 here shadowed E01-REQ-14's clean refusal in prod). */
+const PHOTO_BODY_LIMIT = 3 * 1024 * 1024;
 // E01-REQ-15: a quiz holds at most 100 questions.
 const MAX_QUESTIONS = 100;
 
@@ -191,7 +195,10 @@ export async function questionsRoutes(
   });
 
   // E01-REQ-09, E01-REQ-15 — create, multipart when a photo rides along.
-  app.post('/admin/quizzes/:quizId/questions', async (req, reply) => {
+  app.post(
+    '/admin/quizzes/:quizId/questions',
+    { bodyLimit: PHOTO_BODY_LIMIT },
+    async (req, reply) => {
     const quizId = readId((req.params as { quizId: string }).quizId);
     if (quizId === null || !db.prepare('SELECT id FROM quiz WHERE id = ?').get(quizId)) {
       return reply.code(404).send({
@@ -216,7 +223,10 @@ export async function questionsRoutes(
   });
 
   // E01-REQ-09 — update text/choices/mark/photo (full payload, S1 editor always sends it all).
-  app.patch('/admin/quizzes/:quizId/questions/:questionId', async (req, reply) => {
+  app.patch(
+    '/admin/quizzes/:quizId/questions/:questionId',
+    { bodyLimit: PHOTO_BODY_LIMIT },
+    async (req, reply) => {
     const quizId = readId((req.params as { quizId: string }).quizId);
     const questionId = readId((req.params as { questionId: string }).questionId);
     const existing =
