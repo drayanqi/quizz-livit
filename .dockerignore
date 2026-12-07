@@ -1,0 +1,14 @@
+node_modules
+dist
+data
+.git
+.opencode
+.github
+_bmad
+_bmad-output
+.agents
+deploy
+*.md
+.nvmrc
+.dockerignore
+Dockerfile

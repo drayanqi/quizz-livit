@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildApp } from './app.ts';
+
+const PASSWORD = 'mot-de-passe-soiree';
+
+interface Ctx {
+  app: Awaited<ReturnType<typeof buildApp>>;
+  dir: string;
+}
+
+/** Each test gets its own temp SQLite dir — fast, no polling, no shared state. */
+async function withApp(fn: (ctx: Ctx) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'quizz-livit-test-'));
+  const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  try {
+    await fn({ app, dir });
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const login = (app: Ctx['app'], password: unknown) =>
+  app.inject({ method: 'POST', url: '/admin/login', payload: { password } });
+
+/** Logs in and returns the session cookie for authenticated calls. */
+async function sessionCookie(app: Ctx['app']): Promise<string> {
+  const res = await login(app, PASSWORD);
+  assert.equal(res.statusCode, 200);
+  return res.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+}
+
+test('correct password opens a session and the quiz list (E01-REQ-01)', async () => {
+  await withApp(async ({ app }) => {
+    const res = await login(app, PASSWORD);
+    assert.equal(res.statusCode, 200);
+    const sid = res.cookies.find((c) => c.name === 'sid');
+    assert.ok(sid, 'login must set a session cookie');
+    assert.equal(sid.httpOnly, true);
+    assert.equal(sid.sameSite, 'Lax');
+
+    const list = await app.inject({
+      method: 'GET',
+      url: '/admin/quizzes',
+      headers: { cookie: `sid=${sid.value}` },
+    });
+    assert.equal(list.statusCode, 200);
+    assert.deepEqual(list.json(), []);
+  });
+});
+
+test('wrong password returns the error envelope and no session (E01-REQ-02)', async () => {
+  await withApp(async ({ app }) => {
+    const res = await login(app, 'faux');
+    assert.equal(res.statusCode, 401);
+    assert.equal(res.headers['set-cookie'], undefined);
+    const body = res.json();
+    assert.equal(body.error.code, 'INVALID_PASSWORD');
+    assert.ok(body.error.message.length > 0, 'the gate needs a French inline message');
+
+    const list = await app.inject({ method: 'GET', url: '/admin/quizzes' });
+    assert.equal(list.statusCode, 401);
+    assert.equal(list.json().error.code, 'UNAUTHORIZED');
+  });
+});
+
+test('an 11th attempt within one minute is refused (E01-REQ-20)', async () => {
+  await withApp(async ({ app }) => {
+    let refused: Awaited<ReturnType<typeof login>> | null = null;
+    for (let i = 1; i <= 11; i += 1) {
+      refused = await login(app, `essai-${i}`);
+      if (refused.statusCode === 429) {
+        assert.equal(i, 11, 'attempts 1..10 must pass the throttle, the 11th must not');
+        break;
+      }
+    }
+    assert.ok(refused && refused.statusCode === 429, 'the 11th attempt must be refused');
+    assert.equal(refused.json().error.code, 'TOO_MANY_ATTEMPTS');
+
+    // Even the correct password is refused until the window resets.
+    const correct = await login(app, PASSWORD);
+    assert.equal(correct.statusCode, 429);
+  });
+});
+
+test('creating a quiz persists it and the list shows it by name (E01-REQ-03, E01-REQ-04)', async () => {
+  await withApp(async ({ app }) => {
+    const cookie = await sessionCookie(app);
+    const created = await app.inject({
+      method: 'POST',
+      url: '/admin/quizzes',
+      headers: { cookie },
+      payload: { name: 'Quiz de la soirée' },
+    });
+    assert.equal(created.statusCode, 201);
+    const quiz = created.json();
+    assert.ok(Number.isInteger(quiz.id) && quiz.id > 0);
+    assert.equal(quiz.name, 'Quiz de la soirée');
+    assert.match(quiz.created_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    assert.match(quiz.updated_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+
+    const list = await app.inject({
+      method: 'GET',
+      url: '/admin/quizzes',
+      headers: { cookie },
+    });
+    assert.equal(list.statusCode, 200);
+    assert.deepEqual(list.json(), [quiz]);
+  });
+});
+
+test('a blank quiz name is refused with the error envelope (E01-REQ-03)', async () => {
+  await withApp(async ({ app }) => {
+    const cookie = await sessionCookie(app);
+    for (const name of ['', '   ']) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/admin/quizzes',
+        headers: { cookie },
+        payload: { name },
+      });
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.json().error.code, 'INVALID_NAME');
+    }
+  });
+});
+
+test('GET /health returns 200 OK without a session', async () => {
+  await withApp(async ({ app }) => {
+    const res = await app.inject({ method: 'GET', url: '/health' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body, 'OK');
+  });
+});

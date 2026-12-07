@@ -1,0 +1,80 @@
+import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
+import cookie from '@fastify/cookie';
+import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb } from './db.ts';
+import { adminRoutes } from './admin.ts';
+
+const WEB_DIST_DEFAULT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../dist/web',
+);
+
+export interface AppOptions {
+  /** Directory holding the SQLite file (created if missing) — env DATA_DIR. */
+  dataDir: string;
+  /** Shared admin password — env ADMIN_PASSWORD. */
+  adminPassword: string;
+  /** SPA build directory; pass null to skip static serving (tests). */
+  webDist?: string | null;
+}
+
+/**
+ * Builds the one app process (AD-2, AD-4): Fastify serves the API and the
+ * built React SPA from the same instance. Kept as a factory so tests inject
+ * a temp data dir and no static root.
+ */
+export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
+  // trustProxy: the app is only reachable through the VPS nginx edge
+  // (compose maps 127.0.0.1:3210), so X-Forwarded-For carries the real
+  // client IP — without it the login throttle would be one global bucket.
+  const app = Fastify({ logger: false, trustProxy: true });
+  const db = openDb(opts.dataDir);
+  const webDist = opts.webDist === undefined ? WEB_DIST_DEFAULT : opts.webDist;
+
+  await app.register(cookie);
+  await app.register(adminRoutes, { db, adminPassword: opts.adminPassword });
+
+  app.get('/health', async (_req, reply) => {
+    return reply.type('text/plain').code(200).send('OK');
+  });
+
+  if (webDist && existsSync(webDist)) {
+    await app.register(fastifyStatic, { root: webDist });
+  }
+
+  // Unmatched browser navigations get the SPA (client-side routes like
+  // /admin/quiz/12); everything else gets the JSON error envelope.
+  app.setNotFoundHandler((req, reply) => {
+    if (
+      webDist &&
+      existsSync(webDist) &&
+      req.method === 'GET' &&
+      (req.headers.accept ?? '').includes('text/html')
+    ) {
+      return reply.sendFile('index.html');
+    }
+    return reply.code(404).send({
+      error: { code: 'NOT_FOUND', message: 'Page introuvable.' },
+    });
+  });
+
+  // Spine convention: JSON envelope on every non-2xx API response.
+  app.setErrorHandler((rawError, _req, reply) => {
+    const err = rawError as FastifyError;
+    const status = err.statusCode ?? 500;
+    const message =
+      status >= 500 ? 'Erreur inattendue.' : err.message || 'Requête invalide.';
+    return reply.code(status).send({
+      error: {
+        code: status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST',
+        message,
+      },
+    });
+  });
+
+  app.addHook('onClose', () => db.close());
+  return app;
+}
