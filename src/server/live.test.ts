@@ -1162,7 +1162,7 @@ test('40 concurrent clients play a full quiz with only answer and advance traffi
       assert.ok(reveal.result, 'the reader answered — a personal result rides the reveal');
       assert.equal(reveal.result!.correct, true);
       assert.ok(reveal.result!.points >= 500 && reveal.result!.points <= 1000, `speed points in range, got ${reveal.result!.points}`);
-      assert.ok(reveal.result!.position >= 1 && reveal.result!.position <= PLAYERS);
+      assert.ok(reveal.result!.position !== null && reveal.result!.position >= 1 && reveal.result!.position <= PLAYERS);
       // The host chains: reveal → standings → next question (or podium).
       assert.equal((await advancePost()).status, 200);
       const standings = JSON.parse((await within(nextEvent(events, 'standings'), 1000)).data) as StandingsEvent;
