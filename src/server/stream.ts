@@ -5,6 +5,7 @@ import type {
   GameSnapshot,
   GameStatus,
   PersonalResult,
+  PodiumEvent,
   RevealEvent,
   ScoreRow,
 } from '../shared/types.ts';
@@ -219,4 +220,34 @@ export function revealPayload(
     correct_choice_id: correct,
     ...(result ? { result } : {}),
   };
+}
+
+/**
+ * The connect-time replay of E03's podium push (E04 end screen): a phone that
+ * (re)connects after the game ended gets the podium-phase snapshot but no
+ * rank from it — this event re-carries its own `you.rank`, the same value the
+ * live push delivered, so the end screen lands on rank + recap CTA. The
+ * ranking query is copied verbatim from live.ts's advance block (recap.ts
+ * precedent — this story must not touch the live loop); test 2 of
+ * recap.test.ts pins the two against each other. `null` when the uuid never
+ * joined the ended game — a stranger gets no podium replay and /play keeps
+ * its French no-game screen.
+ */
+export function podiumPayload(
+  db: Database,
+  game: { id: number },
+  playerUuid: string,
+): PodiumEvent | null {
+  const ranking = db
+    .prepare(
+      `SELECT p.player_uuid, p.name, p.avatar_id,
+              COALESCE((SELECT SUM(a.points) FROM answer a WHERE a.participant_id = p.id), 0) AS score
+       FROM participant p WHERE p.game_id = ?
+       ORDER BY score DESC, p.joined_at, p.id`,
+    )
+    .all(game.id) as { player_uuid: string; name: string; avatar_id: number; score: number }[];
+  const rank = ranking.findIndex((row) => row.player_uuid === playerUuid) + 1;
+  if (rank === 0) return null;
+  const top3 = ranking.slice(0, 3).map(({ name, avatar_id, score }) => ({ name, avatar_id, score }));
+  return { top3, you: { rank } };
 }

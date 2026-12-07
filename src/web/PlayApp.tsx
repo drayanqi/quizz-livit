@@ -64,6 +64,9 @@ export function PlayApp(): ReactNode {
   // E03-REQ-24 — the stream is down while EventSource retries itself: the
   // overlay covers whatever screen is up and auto-dismisses on return.
   const [reconnecting, setReconnecting] = useState(false);
+  // E04-REQ-05 — a restore 409 also covers "my game just ended": keep the one
+  // stream open so the podium resync can lift the phone onto its end screen.
+  const [resync, setResync] = useState(false);
   // Synchronous guard: between the first tap and the re-render a second tap
   // would still see `locked === null` — the ref makes one-tap-one-POST exact,
   // scoped to the question it locked (a new question opens the taps again).
@@ -89,6 +92,8 @@ export function PlayApp(): ReactNode {
         setQuiz(null);
         setState('no-game');
         setError(restoreErr instanceof Error ? restoreErr.message : 'Erreur inattendue.');
+        // The phone may just be past the podium — keep listening (E04-REQ-05).
+        setResync(true);
         return;
       }
       // Unknown uuid or a restore hiccup: the normal one-pass join.
@@ -113,7 +118,7 @@ export function PlayApp(): ReactNode {
   // the current state (drop recovery — S3 adds the overlay).
   const seated = me !== null;
   useEffect(() => {
-    if (!seated) return;
+    if (!seated && !resync) return;
     const source = new EventSource(`/api/stream?player=${uuid}`);
     source.onopen = () => setReconnecting(false);
     source.onerror = () => setReconnecting(true);
@@ -122,6 +127,14 @@ export function PlayApp(): ReactNode {
     });
     source.addEventListener('game', (event) => {
       const snapshot = JSON.parse((event as MessageEvent).data) as GameSnapshot;
+      // Unseated resync (E04-REQ-05): the phone waits for its podium replay
+      // only — a mid-game reload keeps the French no-game screen, and a new
+      // game's lobby snapshot drops any end screen so Réessayer hands over
+      // to the join flow.
+      if (!seated) {
+        if (snapshot.phase === 'lobby') setEnd(null);
+        return;
+      }
       // Standings change nothing — the personal reveal stays up between questions.
       if (snapshot.phase === 'question' || snapshot.phase === 'reveal') {
         // Every (re)connect re-sends the snapshot: a stream blip mid-question
@@ -153,6 +166,7 @@ export function PlayApp(): ReactNode {
       }
     });
     source.addEventListener('question_open', (event) => {
+      if (!seated) return; // the resync phone has no live state to drive
       const open = JSON.parse((event as MessageEvent).data) as QuestionOpenEvent;
       setEnd(null);
       setLive({
@@ -172,6 +186,7 @@ export function PlayApp(): ReactNode {
       setLive((current) => (current ? { ...current, answered } : current));
     });
     source.addEventListener('reveal', (event) => {
+      if (!seated) return; // the resync phone has no live state to drive
       const reveal = JSON.parse((event as MessageEvent).data) as RevealEvent;
       // The connect-time replay can arrive with no live state at all (a phone
       // (re)connecting during the standings) — rebuild from the event; a
@@ -197,7 +212,7 @@ export function PlayApp(): ReactNode {
       setEnd({ rank: podium.you?.rank ?? null });
     });
     return () => source.close();
-  }, [uuid, seated]);
+  }, [uuid, seated, resync]);
 
   // E03-REQ-07 — one tap locks optimistically and POSTs exactly once; a refusal
   // unlocks with the server's French message (duplicate, late, foreign choice).
@@ -237,6 +252,21 @@ export function PlayApp(): ReactNode {
       </main>
     );
   }
+  // E04-REQ-04 — the end screen owns whatever is under it, seated or not: the
+  // reload resync lands here with state 'no-game' and no quiz loaded.
+  if (end) {
+    return (
+      <>
+        {reconnecting && (
+          <div className="reconnect-overlay" role="status">
+            <p>Reconnexion…</p>
+            <p>ton score est gardé</p>
+          </div>
+        )}
+        <EndScreen rank={end.rank} />
+      </>
+    );
+  }
   if (state === 'no-game') {
     return (
       <main className="page play stub">
@@ -264,8 +294,6 @@ export function PlayApp(): ReactNode {
             total={players.length}
             onAnswer={answer}
           />
-        ) : end ? (
-          <EndScreen rank={end.rank} />
         ) : (
           <Lobby uuid={uuid} me={me} quiz={quiz} players={players} />
         )}
@@ -562,13 +590,24 @@ function LiveQuestion({
   );
 }
 
-/** End of quiz — the phone keeps its rank for the recap CTA (E04 owns the recap). */
+/**
+ * End of quiz (E04-REQ-04) — the personal rank and the one-tap road to the
+ * recap: the localStorage uuid keys /play/recap, nothing to retype (INV-5).
+ * SPA navigation — App's usePathNav re-reads the path on popstate.
+ */
 function EndScreen({ rank }: { rank: number | null }): ReactNode {
+  const goRecap = () => {
+    window.history.pushState(null, '', '/play/recap');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
   return (
     <main className="page play stub">
       <h1 className="wordmark">LIVIT</h1>
-      <p className="end-rank">{rank !== null ? `Tu es ${ord(rank)} !` : 'C’est fini !'}</p>
+      <p className="end-rank">{rank !== null ? `Tu termines ${ord(rank)} !` : 'C’est fini !'}</p>
       <p className="empty">Bravo à tous !</p>
+      <button className="primary" onClick={goRecap}>
+        Voir mon récap
+      </button>
     </main>
   );
 }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import Database from 'better-sqlite3';
 import { buildApp } from './app.ts';
-import type { RecapPayload, RecapQuestion } from '../shared/types.ts';
+import type { GameSnapshot, PodiumEvent, RecapPayload, RecapQuestion } from '../shared/types.ts';
 
 const PASSWORD = 'mot-de-passe-soiree';
 const UUID_A = '3fa85f64-5717-45c2-b3fc-2c963f66afa6';
@@ -41,6 +41,107 @@ const answer = (app: Ctx['app'], body: Record<string, unknown>) =>
 
 const recap = (app: Ctx['app'], playerUuid: string) =>
   app.inject({ method: 'GET', url: `/api/recap?player_uuid=${playerUuid}` });
+
+/** Seeds a one-question quiz (correct = choice 1) — the shortest walk to a podium. */
+function seedOneQuestionQuiz(
+  dir: string,
+  name: string,
+  text: string,
+): { quizId: number; questionId: number; correctId: number; wrongId: number } {
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    const now = new Date().toISOString();
+    const quizId = Number(
+      db.prepare('INSERT INTO quiz (name, created_at, updated_at) VALUES (?, ?, ?)').run(name, now, now)
+        .lastInsertRowid,
+    );
+    const questionId = Number(
+      db
+        .prepare('INSERT INTO question (quiz_id, position, text, photo, created_at) VALUES (?, 1, ?, NULL, ?)')
+        .run(quizId, text, now).lastInsertRowid,
+    );
+    const correctId = Number(
+      db.prepare('INSERT INTO choice (question_id, position, text, is_correct) VALUES (?, 1, ?, 1)').run(questionId, 'Bonne réponse').lastInsertRowid,
+    );
+    const wrongId = Number(
+      db.prepare('INSERT INTO choice (question_id, position, text, is_correct) VALUES (?, 2, ?, 0)').run(questionId, 'Mauvaise réponse').lastInsertRowid,
+    );
+    return { quizId, questionId, correctId, wrongId };
+  } finally {
+    db.close();
+  }
+}
+
+/** Real-socket variant of withApp — the podium resync rides the live SSE transport. */
+async function withServer(
+  fn: (ctx: { app: Ctx['app']; base: string; dir: string }) => Promise<void>,
+): Promise<void> {
+  const dir = tempDir('quizz-livit-recap-sse-');
+  const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const address = app.server.address();
+  const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+  try {
+    await fn({ app, base, dir });
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Rejects if the event takes longer than `ms`. (Copied from live.test.ts.) */
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no event within ${ms} ms`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Reads SSE blocks from a fetch body, skipping comments and retry hints. (Copied from live.test.ts.) */
+function sseReader(body: ReadableStream<Uint8Array>): {
+  next(): Promise<{ event: string; data: string }>;
+} {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  return {
+    async next(): Promise<{ event: string; data: string }> {
+      for (;;) {
+        const boundary = buffer.indexOf('\n\n');
+        if (boundary !== -1) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const event = /^event: (.*)$/m.exec(block)?.[1];
+          if (event === undefined) continue; // comment or retry hint
+          return { event, data: /^data: (.*)$/m.exec(block)?.[1] ?? '' };
+        }
+        const { value, done } = await reader.read();
+        if (done) throw new Error('stream ended');
+        buffer += decoder.decode(value, { stream: true });
+      }
+    },
+  };
+}
+
+/** The next event with the given name, skipping any others. (Copied from live.test.ts.) */
+async function nextEvent(
+  reader: ReturnType<typeof sseReader>,
+  name: string,
+): Promise<{ event: string; data: string }> {
+  for (;;) {
+    const event = await reader.next();
+    if (event.event === name) return event;
+  }
+}
 
 /** Seeds a 3-question quiz (correct = choice 1), a photo on question 1 only. */
 function seedQuiz(dir: string): {
@@ -328,4 +429,242 @@ test('the recap replays the played game question by question, read-only and rest
     await appB.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/**
+ * The end-screen road (E04-REQ-05): no stream was open when the podium pushed
+ * — the phone was reloading — so each participant's FRESH connection must
+ * resync it: the podium-phase snapshot first, then a podium replay carrying
+ * their own `you.rank`. A uuid that never joined (and the host) get the
+ * snapshot only, so /play keeps its French no-game screen.
+ */
+test('a phone reconnecting after the podium resyncs its rank; strangers get no replay (E04-REQ-05)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  await withServer(async ({ app, base, dir }) => {
+    const { quizId, questionId, correctId, wrongId } = seedOneQuestionQuiz(
+      dir,
+      'Quiz de la soirée',
+      'La seule question',
+    );
+    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    await join(app, UUID_B, 'Karim');
+    await join(app, UUID_C, 'Anaïs');
+    assert.equal((await startGame(app, created.host_token)).statusCode, 200);
+
+    // Léa correct 1 s in (967, 1st); 14 s in Karim correct (533, 2nd) and
+    // Anaïs wrong (0, 3rd) — the full room answered, the reveal fires alone.
+    t.mock.timers.tick(1_000);
+    assert.equal(
+      (await answer(app, { player_uuid: UUID_A, question_id: questionId, choice_id: correctId }))
+        .statusCode,
+      200,
+    );
+    t.mock.timers.tick(13_000);
+    assert.equal(
+      (await answer(app, { player_uuid: UUID_B, question_id: questionId, choice_id: correctId }))
+        .statusCode,
+      200,
+    );
+    assert.equal(
+      (await answer(app, { player_uuid: UUID_C, question_id: questionId, choice_id: wrongId }))
+        .statusCode,
+      200,
+    );
+    await advance(app, created.host_token); // reveal → standings
+    await advance(app, created.host_token); // standings → podium (last standings)
+
+    // Nobody was connected during the push — the reload premise. Fresh
+    // connections now, one per phone, each asserting the contract's ordering:
+    // the `game` snapshot first, the podium replay second.
+    const expectedRanks: [string, number, string][] = [
+      [UUID_A, 1, 'Léa'],
+      [UUID_B, 2, 'Karim'],
+      [UUID_C, 3, 'Anaïs'],
+    ];
+    const controllers = expectedRanks.map(() => new AbortController());
+    try {
+      const resynced = await Promise.all(
+        expectedRanks.map(async ([uuid, rank, name], i) => {
+          const stream = await fetch(`${base}/api/stream?player=${uuid}`, {
+            signal: controllers[i].signal,
+            headers: { accept: 'text/event-stream' },
+          });
+          assert.equal(stream.status, 200);
+          const events = sseReader(stream.body!);
+          const snapshot = await within(events.next(), 1000);
+          assert.equal(snapshot.event, 'game', `${name}: the snapshot rides first`);
+          const view = JSON.parse(snapshot.data) as GameSnapshot;
+          assert.equal(view.status, 'ended');
+          assert.equal(view.phase, 'podium');
+          assert.equal(view.question_index, null);
+          const podium = await within(events.next(), 1000);
+          assert.equal(podium.event, 'podium', `${name}: the rank replays right after`);
+          const payload = JSON.parse(podium.data) as PodiumEvent;
+          assert.deepEqual(payload.top3.map((row) => row.name), ['Léa', 'Karim', 'Anaïs']);
+          assert.deepEqual(payload.you, { rank }, `${name}: their own podium rank`);
+          return payload;
+        }),
+      );
+
+      // The replayed rank is the same value the recap endpoint carries — the
+      // CTA's destination and the end screen cannot disagree.
+      const lea = await recap(app, UUID_A);
+      assert.equal(lea.statusCode, 200);
+      assert.equal((lea.json() as RecapPayload).rank, resynced[0].you?.rank);
+
+      // A well-formed uuid that never joined: snapshot only, no podium event.
+      const strangerController = new AbortController();
+      controllers.push(strangerController);
+      const stranger = await fetch(`${base}/api/stream?player=${UUID_D}`, {
+        signal: strangerController.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const strangerEvents = sseReader(stranger.body!);
+      const strangerSnapshot = await within(strangerEvents.next(), 1000);
+      assert.equal(strangerSnapshot.event, 'game');
+      await assert.rejects(within(strangerEvents.next(), 300), 'no podium replay for a stranger');
+
+      // The host connection keeps its aggregate-only view: no personal replay.
+      const hostController = new AbortController();
+      controllers.push(hostController);
+      const host = await fetch(`${base}/api/stream?role=host`, {
+        signal: hostController.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const hostEvents = sseReader(host.body!);
+      assert.equal((await within(hostEvents.next(), 1000)).event, 'game');
+      await assert.rejects(within(hostEvents.next(), 300), 'no podium replay for the host');
+    } finally {
+      // The hijacked requests would deadlock app.close() — drop the streams first.
+      for (const controller of controllers) controller.abort();
+    }
+  });
+});
+
+/**
+ * The multi-game seam 4.1's review flagged untested: a uuid that played game 1
+ * and later game 2 gets game 2's recap — quiz, rank (equal to game 2's live
+ * podium push) and questions — never an earlier game's.
+ */
+test('the recap follows the latest played game, rank equal to its podium push (E04-REQ-05)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  await withServer(async ({ app, base, dir }) => {
+    // Game 1 — Léa alone, correct: rank 1, 967 pts.
+    const first = seedOneQuestionQuiz(dir, 'Quiz uno', 'La question du premier quiz');
+    const created1 = (await createGame(app, first.quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    assert.equal((await startGame(app, created1.host_token)).statusCode, 200);
+    t.mock.timers.tick(1_000);
+    assert.equal(
+      (await answer(app, {
+        player_uuid: UUID_A,
+        question_id: first.questionId,
+        choice_id: first.correctId,
+      })).statusCode,
+      200,
+    );
+    await advance(app, created1.host_token); // reveal → standings
+    await advance(app, created1.host_token); // standings → podium
+
+    const game1 = await recap(app, UUID_A);
+    assert.equal(game1.statusCode, 200);
+    assert.deepEqual(game1.json(), {
+      quiz: { id: first.quizId, name: 'Quiz uno' },
+      rank: 1,
+      score: 967,
+      questions: [
+        {
+          question_id: first.questionId,
+          position: 1,
+          text: 'La question du premier quiz',
+          photo_url: null,
+          answered: true,
+          choice_id: first.correctId,
+          correct: true,
+          position_rank: 1,
+          points: 967,
+        },
+      ],
+    } satisfies RecapPayload);
+
+    // Game 2 — same uuid re-joins with Anaïs; Léa is wrong and slow, Anaïs
+    // correct: Anaïs 1st (933), Léa 2nd. INV-4 allows it: game 1 has ended.
+    const second = seedOneQuestionQuiz(dir, 'Quiz deux', 'La question du second quiz');
+    const created2 = (await createGame(app, second.quizId)).json() as { host_token: string };
+    await join(app, UUID_A, 'Léa');
+    await join(app, UUID_C, 'Anaïs');
+
+    // Léa's stream rides the whole end of game 2 to catch the live push.
+    const controller = new AbortController();
+    try {
+      assert.equal((await startGame(app, created2.host_token)).statusCode, 200);
+      const stream = await fetch(`${base}/api/stream?player=${UUID_A}`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const events = sseReader(stream.body!);
+      t.mock.timers.tick(1_000);
+      assert.equal(
+        (await answer(app, {
+          player_uuid: UUID_A,
+          question_id: second.questionId,
+          choice_id: second.wrongId,
+        })).statusCode,
+        200,
+      );
+      t.mock.timers.tick(1_000);
+      assert.equal(
+        (await answer(app, {
+          player_uuid: UUID_C,
+          question_id: second.questionId,
+          choice_id: second.correctId,
+        })).statusCode,
+        200,
+      );
+      await advance(app, created2.host_token); // reveal → standings
+      await advance(app, created2.host_token); // standings → podium
+      const livePodium = JSON.parse((await within(nextEvent(events, 'podium'), 1000)).data) as PodiumEvent;
+      assert.deepEqual(livePodium.you, { rank: 2 }, 'the live push carries Léa’s new rank');
+
+      // The recap now describes game 2 — the latest participant row, not the
+      // earlier game — and its rank is the value the podium push carried.
+      const game2 = await recap(app, UUID_A);
+      assert.equal(game2.statusCode, 200);
+      assert.deepEqual(game2.json(), {
+        quiz: { id: second.quizId, name: 'Quiz deux' },
+        rank: livePodium.you!.rank,
+        score: 0,
+        questions: [
+          {
+            question_id: second.questionId,
+            position: 1,
+            text: 'La question du second quiz',
+            photo_url: null,
+            answered: true,
+            choice_id: second.wrongId,
+            correct: false,
+            position_rank: 1,
+            points: 0,
+          },
+        ],
+      } satisfies RecapPayload);
+
+      // And the reload resync agrees: snapshot podium, replay rank 2.
+      const reloaded = await fetch(`${base}/api/stream?player=${UUID_A}`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const reloadEvents = sseReader(reloaded.body!);
+      const snapshot = await within(reloadEvents.next(), 1000);
+      assert.equal(snapshot.event, 'game');
+      assert.equal((JSON.parse(snapshot.data) as GameSnapshot).phase, 'podium');
+      const replay = JSON.parse((await within(reloadEvents.next(), 1000)).data) as PodiumEvent;
+      assert.deepEqual(replay.you, { rank: 2 });
+      controller.abort();
+    } finally {
+      // The hijacked request would deadlock app.close() — drop the stream first.
+      controller.abort();
+    }
+  });
 });

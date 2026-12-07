@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Database } from 'better-sqlite3';
 import { AVATAR_COUNT, PLAYER_UUID_RE, type PreloadQuiz } from '../shared/types.ts';
-import { gameSnapshot, latestGame, revealPayload, type StreamHub } from './stream.ts';
+import { gameSnapshot, latestGame, podiumPayload, revealPayload, type StreamHub } from './stream.ts';
 
 // E02 contract rules: name is required, 1..20 characters, no moderation.
 const NAME_MAX = 20;
@@ -113,6 +113,15 @@ export async function joinRoutes(
       if (game.phase === 'reveal' || (game.phase === 'standings' && !isHost)) {
         const replay = revealPayload(db, game, playerUuid ?? undefined);
         if (replay) hub.send(raw, hub.event('reveal', replay));
+      }
+      // E04-REQ-05 — a (re)connect during the podium replays the push the same
+      // way: the snapshot carries the phase but not the phone's rank, so the
+      // end screen (rank + recap CTA) resyncs from this event. Participants
+      // only — a stranger stays on the French no-game screen, and the host
+      // connection keeps its aggregate-only view.
+      if (game.phase === 'podium' && !isHost && playerUuid !== null) {
+        const replay = podiumPayload(db, game, playerUuid);
+        if (replay) hub.send(raw, hub.event('podium', replay));
       }
     }
     // New connections get the current roster at once: EventSource cannot
