@@ -47,6 +47,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Ensure deploy directory exists
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: mkdir -p /home/debian/quizzlivit/deploy
+
       - name: Ship compose file and env template to VPS
         uses: appleboy/scp-action@v0.1.7
         with:
@@ -72,18 +80,26 @@ jobs:
             set -e
             cd /home/debian/quizzlivit/deploy
 
-            echo "=== Logging in to ghcr.io ==="
-            mkdir -p ~/.docker
-            echo '{"credsStore":"","credHelpers":{}}' > ~/.docker/config.json
-            export DOCKER_CONFIG=~/.docker
-            echo "${GHCR_PAT}" | docker login ghcr.io -u drayanqi --password-stdin
+            echo "=== Logging in to ghcr.io (only if GHCR_PAT is set) ==="
+            # The package is public on GHCR (like la-chatte-a-dede-2's) so
+            # anonymous pull works; GHCR_PAT is a private-package fallback.
+            if [ -n "${GHCR_PAT}" ]; then
+              mkdir -p ~/.docker
+              echo '{"credsStore":"","credHelpers":{}}' > ~/.docker/config.json
+              export DOCKER_CONFIG=~/.docker
+              echo "${GHCR_PAT}" | docker login ghcr.io -u drayanqi --password-stdin
+            fi
 
             echo "=== Setting up environment ==="
             if [ ! -f .env ]; then
               cp .env.example .env
               echo "Created .env from template"
             fi
-            sed -i "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=${ADMIN_PASSWORD}|" .env
+            # CI secrets only override when set — the standing .env on the
+            # VPS is the source of truth otherwise.
+            if [ -n "${ADMIN_PASSWORD}" ]; then
+              sed -i "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=${ADMIN_PASSWORD}|" .env
+            fi
 
             echo "=== Pulling images from GHCR ==="
             docker compose pull

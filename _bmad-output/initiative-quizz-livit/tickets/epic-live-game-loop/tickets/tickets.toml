@@ -1,0 +1,51 @@
+# Live game loop — stories in build order.
+# Sliced 2026-12-07 by Sofia at Hugo's delegation (headless refine); three chunky vertical slices:
+# the stage (host drives, phones follow), the paddle (answers + scoring), the room (robustness + 40 clients).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Lancer et dérouler la soirée"
+description = "The host opens /host, picks the quiz, shows the giant QR and the roster filling live, starts past stragglers behind the warning, then drives question → reveal → standings → next question → podium with Space/→. The projected screen shows photo-or-logo, the 15 s timer, standings and podium; phones render what the stream pushes. This story owns the game state machine, the SSE game vocabulary and the host endpoints (game, start, advance + host token). One game at a time (INV-4)."
+verify = "A second game is refused while one waits or runs; starting with stragglers warns with the count and still starts; the question opens on stage and on every phone with zero per-question fetches; at 15 s the reveal flows by itself; Space chains reveal → standings → next question → podium; host calls without the token are refused."
+covers = ["E03-REQ-01", "E03-REQ-02", "E03-REQ-03", "E03-REQ-04", "E03-REQ-05", "E03-REQ-06", "E03-REQ-11", "E03-REQ-14", "E03-REQ-15", "E03-REQ-16", "E03-REQ-19", "E03-REQ-20", "E03-REQ-21", "E03-REQ-22"]
+okrs = ["OKR-1"]
+invariants = ["INV-2", "INV-3", "INV-4", "INV-6"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-live-game-loop/contract.yaml", "_bmad-output/initiative-quizz-livit/tickets/epic-player-join/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#information-architecture (host setup, host live, podium)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#state-patterns (host start with stragglers, host with no players, podium)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#key-flows (Flow 5 — Le host anime la soirée)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md (host layout, scrims)", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-3, AD-4, lobby start rule)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-live-game-loop/contract.yaml (schema, post_endpoints, sse_events)"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Répondre, scorer, révéler"
+description = "A tap locks the tile with « Réponse enregistrée » instantly and POSTs the answer once; the server timestamps on receipt, refuses duplicates and latecomers, scores 500–1000 points by remaining time, persists every answer before the reveal, ticks the answered count on the stream, and each phone learns its own result at the reveal — « 2e — 912 pts » or « Pas de réponse — 0 pt »."
+verify = "A tap locks instantly with a single POST; a second submission is refused; a late one is refused and counts missed; a correct answer at 1 s earns ~967 points, at 14 s ~533, a wrong one 0; answers survive a process kill before the reveal; the count ticks and the personal reveal shows points and position."
+covers = ["E03-REQ-07", "E03-REQ-08", "E03-REQ-09", "E03-REQ-10", "E03-REQ-12", "E03-REQ-13", "E03-REQ-17", "E03-REQ-21"]
+okrs = ["OKR-1"]
+invariants = ["INV-2", "INV-3"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-live-game-loop/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#component-patterns (answer tile, timer)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#key-flows (Flow 2 — Karim répond)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#interaction-primitives (optimistic taps)", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-3, AD-4)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-live-game-loop/contract.yaml (rules: scoring, position; sse_events: reveal, answer_count)"]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Quarante joueurs, zéro rupture"
+description = "The loop survives the venue: a process restart mid-game restores everything from SQLite and pushes a past-due reveal at once; a dropped phone reconnects onto the live question behind the « Reconnexion… ton score est gardé » overlay with its score kept and missed questions at 0; 40 concurrent clients play a full quiz with no player-visible lag and the wire carries only what INV-2 allows. The rehearsal story (OKR-1 Passable)."
+verify = "A process kill mid-question restores the state and fires the past-due reveal; a phone dropped mid-question reconnects to the same question, same score, behind the overlay; 40 headless clients answer a full quiz without visible lag; a traffic capture during a live question shows only answers and host triggers on the wire."
+covers = ["E03-REQ-18", "E03-REQ-21", "E03-REQ-23", "E03-REQ-24"]
+okrs = ["OKR-1"]
+invariants = ["INV-2"]
+after = [1, 2]
+hitl = false
+risk = "medium"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-live-game-loop/contract.yaml", "_bmad-output/initiative-quizz-livit/tickets/epic-player-join/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#key-flows (Flow 3 — Léa perd le réseau)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#state-patterns (reconnecting, missed question)", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-4 restart rule, verification gates)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-live-game-loop/contract.yaml (rules: persistence, restart; inv2_reading)"]

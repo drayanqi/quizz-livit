@@ -1,0 +1,35 @@
+# Player recap — stories in build order.
+# Sliced 2026-12-07 by Sofia at Hugo's delegation (headless refine); two chunky vertical slices:
+# the recap itself (read path + screen), then the road from the podium to it.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le récap question par question"
+description = "The server exposes the read-only recap payload — every question of the played quiz in order, with right-or-wrong and the position at which the player answered; the missed ones show « Pas de réponse — 0 pt » — and /play/recap lists it per DESIGN, in French, reachable any time by reopening the URL with nothing retyped."
+verify = "GET /api/recap returns one entry per question in order; an answered question shows correct or wrong plus its position rank (« 2e »), a missed one shows « Pas de réponse — 0 pt »; the screen renders photo-or-logo, text and result in French; reopening the URL later still shows the recap."
+covers = ["E04-REQ-01", "E04-REQ-02", "E04-REQ-03", "E04-REQ-05", "E04-REQ-06"]
+okrs = []
+invariants = ["INV-5", "INV-6", "INV-7"]
+after = []
+hitl = false
+risk = "low"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-player-recap/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#information-architecture (/play/recap)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#state-patterns (missed question)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#voice-and-tone", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "architecture — _bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md (AD-4, capability map: E04 reads)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-player-recap/contract.yaml (payload, rules)"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Du podium au récap"
+description = "When the quiz ends, each phone receives its final rank from the podium push and a « Voir mon récap » call-to-action that opens the recap; the full end-of-evening path — last standings, podium, recap — is walked on a real played quiz with the French voice checked against EXPERIENCE."
+verify = "At game end a phone shows its final rank and the CTA; tapping it opens the filled recap; the walk from the last reveal to the recap works on a played quiz with real answers, in French throughout."
+covers = ["E04-REQ-04", "E04-REQ-05"]
+okrs = []
+invariants = ["INV-5", "INV-6"]
+after = [1]
+hitl = false
+risk = "low"
+refine = true
+context = ["_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md", "_bmad-output/initiative-quizz-livit/ux-system-quizz-livit/DESIGN.md", "_bmad-output/initiative-quizz-livit/arch-spine-quizz-livit/arch-spine-quizz-livit.md", "_bmad-output/initiative-quizz-livit/tickets/epic-player-recap/contract.yaml", "_bmad-output/initiative-quizz-livit/tickets/epic-live-game-loop/contract.yaml"]
+references = ["design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#state-patterns (podium: every phone gets its rank + recap CTA)", "design — _bmad-output/initiative-quizz-livit/ux-system-quizz-livit/EXPERIENCE.md#key-flows (Flow 5 climax)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-live-game-loop/contract.yaml (sse_events: podium)", "architecture — _bmad-output/initiative-quizz-livit/tickets/epic-player-recap/contract.yaml (payload: rank)"]

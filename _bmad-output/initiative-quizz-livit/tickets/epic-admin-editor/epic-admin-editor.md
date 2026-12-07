@@ -100,7 +100,7 @@ The admin prepares the evening's content unassisted before the event (OKR-2).
 
 - Decision: 2026-12-07 — Photo weight limit set by Hugo: 2 Mo server-side (settles E01-OQ-1; sized to keep the INV-1 lobby preload fast).
 - Parked: photo crop is out by assumption — photos display as uploaded; reopened only if the admin asks during build (prd-epic, E01-OQ-2).
-- Open question (owner: epic-live-game-loop planning): may the host pick a zero-question quiz at game time; blocks nothing here.
+- Question answered 2026-12-07 by epic-live-game-loop's refinement (was an open question owned there): may the host pick a zero-question quiz at game time — no; a quiz with no question cannot host a game, creation is refused with a French message (E03-REQ-02).
 - Decision: 2026-12-07 — Admin password mechanism set by Hugo (simplest that satisfies E01-REQ-02): login POST + HttpOnly session cookie — native basic auth cannot render the inline error — with a max of 10 login attempts per minute (E01-REQ-20).
 - Decision: 2026-12-07 — The shared password value is generated once and lives only in the Compose environment, never in the tree.
 - Decision: 2026-12-07 — Hugo skips the E01 arch-epic and the Sally handoff (« je te fais confiance », « faisons au plus simple »): the data model settles in contract.yaml under the spine's conventions, and the no-photo → LIVIT logo rule rides in E01-REQ-13.

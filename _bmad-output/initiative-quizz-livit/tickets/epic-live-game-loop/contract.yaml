@@ -1,0 +1,57 @@
+# E03 contract — live game state protocol: SSE game events, POST endpoints, 15 s window, speed-weighted scoring.
+# Owner: epic-live-game-loop. Consumers: epic-player-join (E02 — owns the stream transport, participants, the minimal game row),
+# epic-player-recap (E04 — reads recorded answers).
+# Settled 2026-12-07 by Sofia at Hugo's delegation (arch-epic skipped; clears the spine's deferred
+# "answer payload shape, scoring timing constants"). Conventions: push over SSE (AD-3), SQLite persistence (AD-4),
+# ISO-8601 UTC at rest, timer durations in milliseconds, JSON error envelope { "error": { "code", "message" } }.
+
+schema:                                   # extends the minimal game row created by E02 (see epic-player-join/contract.yaml)
+  game_additions:
+    status: "lobby | running | ended"     # E02 creates it as "lobby"
+    host_token: text (UUIDv4)             # issued once at game creation, returned only to the creating client
+    current_question_id: integer null, foreign key -> question.id
+    question_opened_at: text (ISO-8601 UTC) null
+    question_reveal_at: text (ISO-8601 UTC) null   # opened_at + 15 000; persisted so a restart can judge past-due
+  answer:
+    id: integer primary key autoincrement
+    game_id: integer not null, foreign key -> game.id
+    question_id: integer not null, foreign key -> question.id
+    participant_id: integer not null, foreign key -> participant.id
+    choice_id: integer not null, foreign key -> choice.id
+    answered_at: text (ISO-8601 UTC)      # server clock on receipt — the timing authority
+    remaining_ms: integer                 # window remaining at receipt; persisted so restore/recap never recompute
+    points: integer                       # 0..1000, set on insert
+    position: integer                     # 1-based arrival order within the question (prior answers + 1)
+
+rules:
+  - "QUESTION_DURATION_MS = 15 000. IF the window ends or every joined player has answered, THEN the server pushes the reveal (no dead time waiting for the clock)."
+  - "Scoring: a correct answer earns 500 + round(500 * remaining_ms / 15 000) — between 500 and 1 000 points; a wrong or missing answer earns 0."
+  - "position = arrival order among that question's answers (1 = fastest); ties break by answer id."
+  - "First answer stands: a second submission from the same player for the live question is refused (JSON error envelope)."
+  - "An answer arriving after the question closed is refused and the question counts as missed — « Pas de réponse — 0 pt »; no answer row is written for a miss."
+  - "Missed questions leave no row; the recap (E04) derives them as questions without one."
+  - "Every answer is persisted before the reveal (AD-4). On process restart the game is restored from SQLite; a past-due reveal is pushed at once."
+  - "INV-4: a second game is refused while another waits or runs; a new game may be created once the previous has ended."
+
+post_endpoints:
+  - "POST /api/host/game         — { quiz_id } -> creates the single game (status lobby) and returns host_token once; refuses if a game waits/runs or the picked quiz holds no question (E03-REQ-02)"
+  - "POST /api/host/game/start   — { host_token } -> lobby -> question 1 opens (E03-REQ-03)"
+  - "POST /api/host/game/advance — { host_token } -> one keypress, one step: question -> reveal (early), reveal -> standings, standings -> next question, last standings -> podium (E03-REQ-14, E03-REQ-15)"
+  - "POST /api/answers           — { player_uuid, question_id, choice_id } -> recorded with the server timestamp; the optimistic UI needs nothing back but 200 (E03-REQ-07)"
+
+sse_events:                               # on the transport owned by E02 (GET /api/stream); a `game` snapshot is always sent first on (re)connect
+  - "game          — full state snapshot { status, phase, question_index, scores } — source of truth for every (re)connect (AD-4 restart, drop recovery)"
+  - "question_open — { index, opened_at, reveal_at } — content is already preloaded (INV-1); clients run the countdown locally"
+  - "answer_count  — { answered } — tick during a live question (see the INV-2 reading below)"
+  - "reveal        — { index, correct_choice_id, result? } — result is personal per player connection: { choice_id, correct, points, position }; the host connection gets the aggregate"
+  - "standings     — { ranking: [{ name, avatar_id, score }] } — between questions, host screen"
+  - "podium        — { top3: [{ name, avatar_id, score }], you: { rank } } — end of quiz; phones keep the rank for the recap CTA (E04)"
+
+inv2_reading:
+  - "Decision: 2026-12-07 (at Hugo's delegation) — WHILE a question is live, the only client-initiated requests are POST /api/answers and the host advance trigger; every other state change rides the SSE stream opened at join. The answer_count tick rides that open stream — this keeps INV-2's minimal-traffic promise (no polling, no per-question fetch) while honoring EXPERIENCE's ticking count."
+
+ux_binds:
+  - "Timer: last 5 s Orange; at 0 the reveal flows without host action (EXPERIENCE component patterns)."
+  - "Host keyboard: Space / → and click drive advance; the set is confirmed during build (EXPERIENCE assumption)."
+  - "Start rule (Hugo, 2026-12-07): « Lancer » is always enabled; IF players are still loading, THEN a warning with the not-ready count shows before the game starts — never a block."
+  - "Host text sits on a Stage Deep scrim over the disco art (DESIGN.md); host UI French (INV-6)."
