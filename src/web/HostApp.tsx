@@ -227,31 +227,33 @@ export function HostApp(): ReactNode {
       {view.phase === 'podium' && <PodiumStage view={view} onNewGame={() => setView(null)} />}
       {view.status === 'running' && <RosterStrip players={view.players} />}
       <footer className="advance-bar">
+        <div className="bar-cluster">
+          {view.status !== 'ended' &&
+            (confirmStop ? (
+              <>
+                <span className="advance-hint">Arrêter la partie ?</span>
+                <button type="button" className="danger" onClick={() => void stopGame()}>
+                  Arrêter
+                </button>
+                <button type="button" onClick={() => setConfirmStop(false)}>
+                  Annuler
+                </button>
+              </>
+            ) : (
+              <button type="button" className="danger" onClick={() => setConfirmStop(true)}>
+                Arrêter la partie
+              </button>
+            ))}
+          <p className="credit">Avatars : Fun Emoji par Davis Uche — CC BY 4.0</p>
+        </div>
         {view.status === 'running' && (
-          <>
-            <p className="advance-hint">Espace ou → pour enchaîner</p>
+          <div className="bar-cluster">
+            <p className="advance-hint">Espace ou →</p>
             <button type="button" className="advance" onClick={() => void advance()}>
-              Enchaîner
+              Question suivante
             </button>
-          </>
+          </div>
         )}
-        {view.status !== 'ended' &&
-          (confirmStop ? (
-            <span className="row">
-              <span className="advance-hint">Arrêter la partie ?</span>
-              <button type="button" className="danger" onClick={() => void stopGame()}>
-                Arrêter
-              </button>
-              <button type="button" onClick={() => setConfirmStop(false)}>
-                Annuler
-              </button>
-            </span>
-          ) : (
-            <button type="button" className="danger" onClick={() => setConfirmStop(true)}>
-              Arrêter la partie
-            </button>
-          ))}
-        <p className="credit">Avatars : Fun Emoji par Davis Uche — CC BY 4.0</p>
       </footer>
       {error && (
         <p className="error stage-error" role="alert">
@@ -488,10 +490,16 @@ function QuestionStage({
   );
 }
 
-/** DESIGN.md — roster strip along the bottom of the projected screen. */
+/** DESIGN.md — roster strip along the bottom of the projected screen. The
+    small QR keeps the door open: a latecomer scans, joins, plays what's left
+    (2026-12-08 — past questions stand as misses on their recap). */
 function RosterStrip({ players }: { players: HostGameView['players'] }): ReactNode {
   return (
     <footer className="live-roster">
+      <span className="live-roster-player live-roster-join">
+        <QrCard />
+        Rejoindre la partie
+      </span>
       {players.map((player, index) => (
         <span key={`${player.name}-${index}`} className="live-roster-player">
           <img className="avatar-chip" src={avatarUrl(player.avatar_id)} alt="" />

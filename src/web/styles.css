@@ -633,7 +633,11 @@ button.danger {
 }
 
 .play-photo img {
-  height: auto;
+  /* A tall photo never scrolls the paddle: the box caps, contain fits it. */
+  width: 100%;
+  max-width: 100%;
+  max-height: 40vh;
+  object-fit: contain;
 }
 
 .play-photo .livit-logo {
@@ -905,6 +909,9 @@ button.big {
   width: 100%;
   height: 100%;
   min-height: 55vh;
+  /* A tall photo never scrolls the stage: the box caps at the slot, contain
+     letterboxes the picture inside (max-width rides on width: 100%). */
+  max-height: 55vh;
   object-fit: contain;
 }
 
@@ -970,6 +977,14 @@ button.big {
 .live-roster .avatar-chip {
   width: 32px;
   height: 32px;
+}
+
+/* The latecomers' door: a small QR at the strip's start — scan, join, play. */
+.live-roster-join .qr {
+  width: 52px;
+  height: 52px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
 }
 
 /* Standings + podium. */
@@ -1054,14 +1069,21 @@ button.big {
   padding: 48px 56px;
 }
 
-/* Advance affordances: hint bottom-left, pill bottom-right — in flow below the
-   roster strip so they never overlap it, whatever its height. */
+/* Advance affordances: stop controls bottom-left, « Question suivante »
+   bottom-right — two flex clusters, both centered on the same line. */
 .advance-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 8px 48px 16px;
+}
+
+.bar-cluster {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 
 .advance {

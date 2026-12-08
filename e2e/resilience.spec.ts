@@ -57,16 +57,58 @@ test('la fenêtre échue est révélée par le serveur, un nouvel onglet admin r
   await expect(phone.getByText('Pas de réponse — 0 pt')).toBeVisible({ timeout: 20_000 });
 
   // A fresh admin tab (the session is the credential) takes the control back:
-  // the stage shows the reveal, and Enchaîner chains to standings and podium.
+  // the stage shows the reveal, and Question suivante chains to standings and
+  // podium — a fresh admin tab took the control back.
   const adminContext = await browser.newContext({ storageState: await api.storageState() });
   contexts.push(adminContext);
   const admin = await adminContext.newPage();
   await admin.goto('/host');
-  await expect(admin.getByRole('button', { name: 'Enchaîner' })).toBeVisible();
-  await admin.getByRole('button', { name: 'Enchaîner' }).click();
+  await expect(admin.getByRole('button', { name: 'Question suivante' })).toBeVisible();
+  await admin.getByRole('button', { name: 'Question suivante' }).click();
   await expect(admin.getByText('Scores')).toBeVisible();
-  await admin.getByRole('button', { name: 'Enchaîner' }).click();
+  await admin.getByRole('button', { name: 'Question suivante' }).click();
   await expect(admin.getByText('Bravo !')).toBeVisible();
+});
+
+test('un retard rejoint la partie en cours — il joue les questions qui restent', async ({ browser }) => {
+  const quizId = await seedQuiz(api, 'Retardataire', [
+    { text: 'La question manquée', choices: ['A', 'B', 'C', 'D'], correct: 0 },
+    { text: 'La question rattrapée', choices: ['A', 'B', 'C', 'D'], correct: 2 },
+  ]);
+  const created = await api.post('/api/host/game', { data: { quiz_id: quizId } });
+  expect(created.ok()).toBeTruthy();
+
+  // Léa is in from the lobby; the game runs and question 1 closes unanswered.
+  const leaContext = await browser.newContext();
+  contexts.push(leaContext);
+  const lea = await leaContext.newPage();
+  await join(lea, 'Léa', 1);
+  const started = await api.post('/api/host/game/start');
+  expect(started.ok()).toBeTruthy();
+  for (const _ of [1, 2, 3]) await api.post('/api/host/game/advance'); // reveal → standings → question 2
+
+  // Marc scans the QR on the stage mid-question: the join form takes him in
+  // and the snapshot + window replay seat him straight on the live question
+  // (no lobby — the name never renders, the question is already up).
+  const marcContext = await browser.newContext();
+  contexts.push(marcContext);
+  const marc = await marcContext.newPage();
+  await marc.goto('/play');
+  await marc.getByLabel('Ton pseudo').fill('Marc');
+  await marc.getByRole('button', { name: 'Avatar 2', exact: true }).click();
+  await marc.getByRole('button', { name: 'C’est parti' }).click();
+  await expect(marc.getByText('La question rattrapée')).toBeVisible();
+  await expect(marc.getByRole('timer')).toBeVisible();
+  await marc.locator('.play-tiles .tile').filter({ hasText: 'C' }).click();
+  await expect(marc.getByText('Réponse enregistrée')).toBeVisible();
+
+  // The reveal gives his result; the missed question stands as a miss.
+  const revealed = await api.post('/api/host/game/advance');
+  expect(revealed.ok()).toBeTruthy();
+  await expect(marc.getByText(/1er — [\d  ]+ pts/)).toBeVisible({ timeout: 5_000 });
+
+  // Leave no open game behind: the next test creates its own (INV-4).
+  await endGame(api);
 });
 
 test('un téléphone qui recharge en pleine question retrouve son compte à rebours', async ({ browser }) => {

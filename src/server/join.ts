@@ -26,6 +26,17 @@ function lobbyGame(db: Database): { id: number; quiz_id: number; status: string 
     .get() as { id: number; quiz_id: number; status: string } | undefined;
 }
 
+/** The game a phone may still join (2026-12-08): waiting for players OR
+    already running — a latecomer plays the live questions, past ones stand as
+    misses (no answer row, 0 pts, the recap derives them). */
+function joinableGame(db: Database): { id: number; quiz_id: number; status: string } | undefined {
+  return db
+    .prepare(
+      "SELECT id, quiz_id, status FROM game WHERE status IN ('lobby', 'running') ORDER BY id DESC LIMIT 1",
+    )
+    .get() as { id: number; quiz_id: number; status: string } | undefined;
+}
+
 /**
  * The lobby preload payload (E02-REQ-07), shared with the host view (E03):
  * quiz name + every question with its 4 choices. The correct answer never
@@ -196,17 +207,12 @@ export async function joinRoutes(
   });
 
   // E02-REQ-03 — one call seats the player: upsert on (game_id, player_uuid),
-  // a rejoin never duplicates (contract identity.row).
+  // a rejoin never duplicates (contract identity.row). Since 2026-12-08 a
+  // running game takes latecomers too (the snapshot + window replay seat them
+  // on the live question; ready only matters in the lobby).
   app.post('/api/join', async (req, reply) => {
-    const game = lobbyGame(db);
+    const game = joinableGame(db);
     if (!game) {
-      // A running game exists: the truth beats « aucune partie ouverte ».
-      const running = latestGame(db);
-      if (running && running.status === 'running') {
-        return reply.code(409).send({
-          error: { code: 'GAME_STARTED', message: 'La partie est déjà lancée — on te garde pour la prochaine !' },
-        });
-      }
       return reply.code(noOpenGame.status).send(noOpenGame.body);
     }
     const body = (req.body ?? {}) as { player_uuid?: unknown; name?: unknown; avatar_id?: unknown };

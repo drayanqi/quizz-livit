@@ -171,13 +171,16 @@ test('a refresh mid-game restores the seat instead of showing « aucune partie �
     const quiz = await app.inject({ method: 'GET', url: '/api/game/quiz' });
     assert.equal(quiz.statusCode, 200, 'the mid-game preload serves the same quiz');
 
-    // A stranger arriving mid-game cannot join — the truth, not « aucune partie ».
+    // 2026-12-08 — a stranger arriving mid-game joins: the live question is
+    // theirs to play, the past ones stand as misses (0 pts, no row).
     const late = await join(app, { player_uuid: '3fa85f64-5717-45c2-b3fc-2c963f66afa7', name: 'Zed', avatar_id: 4 });
-    assert.equal(late.statusCode, 409);
-    assert.equal(late.json().error.code, 'GAME_STARTED');
+    assert.equal(late.statusCode, 201, 'a running game takes the latecomer');
 
     // An unknown uuid still falls through to the join form (404, not 409).
-    const stranger = await app.inject({ method: 'GET', url: `/api/players/me?player_uuid=${UUID.slice(0, -1)}7` });
+    const stranger = await app.inject({
+      method: 'GET',
+      url: '/api/players/me?player_uuid=9f8d7e6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f',
+    });
     assert.equal(stranger.statusCode, 404);
   });
 });

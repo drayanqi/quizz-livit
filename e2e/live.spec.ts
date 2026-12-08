@@ -8,7 +8,7 @@ import { TINY_PNG, endGame, loginAdmin, seedQuiz } from './helpers';
  * ranks, per-player recap, podium reload resync and relaunch.
  *
  * No test ever waits the 15 s window: every phase change is one host
- * « Enchaîner » press, and the countdown is asserted visible only.
+ * « Question suivante » press, and the countdown is asserted visible only.
  */
 
 let api: APIRequestContext;
@@ -129,7 +129,7 @@ test('question 1 — réponses, verrou anti double-envoi et révélation personn
   await p2.locator('.play-tiles .tile').filter({ hasText: 'R2' }).click(); // slower, wrong
   await expect(p2.getByText('Réponse enregistrée')).toBeVisible();
 
-  await host.getByRole('button', { name: 'Enchaîner' }).click();
+  await host.getByRole('button', { name: 'Question suivante' }).click();
   await expect(host.locator('.live-tiles .tile.correct').filter({ hasText: 'R1' })).toHaveCount(1);
   await expect(p1.locator('.result-banner')).toHaveText(/1er — \d+ pts/);
   await expect(p2.locator('.result-banner')).toHaveText('Raté — 0 pt');
@@ -137,7 +137,7 @@ test('question 1 — réponses, verrou anti double-envoi et révélation personn
 });
 
 test('classement intermédiaire puis question suivante', async () => {
-  await host.getByRole('button', { name: 'Enchaîner' }).click();
+  await host.getByRole('button', { name: 'Question suivante' }).click();
   await expect(host.getByText('Scores')).toBeVisible();
   const standings = host.locator('.standings li');
   await expect(standings).toHaveCount(3);
@@ -150,27 +150,27 @@ test('classement intermédiaire puis question suivante', async () => {
   // The phones keep their personal reveal between questions.
   await expect(p1.locator('.result-banner')).toHaveText(/1er — \d+ pts/);
 
-  await host.getByRole('button', { name: 'Enchaîner' }).click();
+  await host.getByRole('button', { name: 'Question suivante' }).click();
   await expect(host.getByText('Question 2 / 3')).toBeVisible();
   await expect(p1.getByText('Question 2 / 3')).toBeVisible();
 });
 
 test('questions 2 et 3 — puis podium avec les rangs', async () => {
   await answerRound(p1, p2, 'R1', 'R1');
-  await host.getByRole('button', { name: 'Enchaîner' }).click();
+  await host.getByRole('button', { name: 'Question suivante' }).click();
   await expect(p1.locator('.result-banner')).toHaveText(/1er — \d+ pts/);
   await expect(p2.locator('.result-banner')).toHaveText(/2e — \d+ pts/);
 
-  await host.getByRole('button', { name: 'Enchaîner' }).click(); // standings
-  await host.getByRole('button', { name: 'Enchaîner' }).click(); // question 3
+  await host.getByRole('button', { name: 'Question suivante' }).click(); // standings
+  await host.getByRole('button', { name: 'Question suivante' }).click(); // question 3
   await expect(host.getByText('Question 3 / 3')).toBeVisible();
 
   await answerRound(p1, p2, 'R1', 'R1');
-  await host.getByRole('button', { name: 'Enchaîner' }).click(); // reveal
+  await host.getByRole('button', { name: 'Question suivante' }).click(); // reveal
   await expect(p3.locator('.result-banner')).toHaveText('Pas de réponse — 0 pt');
 
-  await host.getByRole('button', { name: 'Enchaîner' }).click(); // standings
-  await host.getByRole('button', { name: 'Enchaîner' }).click(); // podium
+  await host.getByRole('button', { name: 'Question suivante' }).click(); // standings
+  await host.getByRole('button', { name: 'Question suivante' }).click(); // podium
   await expect(host.getByText('Bravo !')).toBeVisible();
   const podium = host.locator('.podium .podium-step');
   await expect(podium).toHaveCount(3);

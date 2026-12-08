@@ -32,7 +32,7 @@ schema:
     unique: (game_id, player_uuid)
 
 rules:
-  - "Join lands in the current game in lobby status; IF no game waits in lobby, THEN the join is refused with the JSON error envelope and /play shows a French no-game message (E02-REQ-11)."
+  - "Join lands in the current game in lobby status; since 2026-12-08 a running game takes latecomers too — they play the live questions, the past ones stand as misses (no row, 0 pts, the recap derives them). IF no game waits in lobby or runs, THEN the join is refused with the JSON error envelope and /play shows a French no-game message (E02-REQ-11)."
   - "INV-1 ready report: the client reports ready only after the SPA shell, all 12 avatars and every question image settled; a failed image is retried once so one bad asset cannot deadlock the lobby."
   - "Name is required, 1..20 characters; no moderation (initiative non-goal)."
   - "The player content payload never carries is_correct — the correct answer reaches clients only in E03's reveal event."

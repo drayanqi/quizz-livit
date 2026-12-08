@@ -1264,6 +1264,52 @@ test('a restart with every seat answered reveals at once — no dead window re-p
   }
 });
 
+test('a latecomer joins the running game — the live question is theirs, past ones score 0 (2026-12-08)', async () => {
+  await withApp(async ({ app, dir }) => {
+    const quizId = seedQuiz(dir, 2);
+    await createGame(app, quizId);
+    await join(app, UUID_A, 'Léa');
+    await startGame(app); // question 1 opens
+    await advance(app); // reveal 1 — nobody answered
+    await advance(app); // standings
+    await advance(app); // question 2 opens
+
+    const late = await join(app, UUID_B, 'Zed');
+    assert.equal(late.statusCode, 201, 'the running game takes the latecomer');
+
+    // Question 1 is already past: no row, the honest miss — « Pas de réponse ».
+    const { questionIds, correctIds } = quizAnswerKeys(dir);
+    const past = await answer(app, {
+      player_uuid: UUID_B,
+      question_id: questionIds[0],
+      choice_id: correctIds[0],
+    });
+    assert.equal(past.statusCode, 409);
+    assert.equal(past.json().error.code, 'INVALID_STATE');
+
+    // The live question is theirs to answer, with the same speed scoring.
+    const live = await answer(app, {
+      player_uuid: UUID_B,
+      question_id: questionIds[1],
+      choice_id: correctIds[1],
+    });
+    assert.equal(live.statusCode, 200);
+
+    // Léa slept through both: the standings rank the latecomer's 1 000 above
+    // her two misses at 0.
+    const view = (await app.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies })).json() as {
+      scores: { name: string; score: number }[];
+    };
+    assert.deepEqual(
+      view.scores.map((s) => ({ name: s.name, score: s.score })),
+      [
+        { name: 'Zed', score: 1_000 },
+        { name: 'Léa', score: 0 },
+      ],
+    );
+  });
+});
+
 test('40 concurrent clients play a full quiz with only answer and advance traffic (E03-REQ-21, INV-2)', async () => {
   const PLAYERS = 40;
   const QUESTIONS = 40;
