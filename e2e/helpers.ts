@@ -1,4 +1,4 @@
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { APIRequestContext } from '@playwright/test';
 
 /** Shared harness constants — the single source for config and specs. */
 export const BASE_URL = 'http://localhost:3291';
@@ -58,20 +58,10 @@ export async function seedQuiz(
   return quiz.id;
 }
 
-/** The host token this tab holds (set by « Jouer » or the /host picker). */
-export const hostTokenOf = (page: Page): Promise<string | null> =>
-  page.evaluate(() => sessionStorage.getItem('livit:host-token'));
-
 /**
- * Drives the latest game to `ended` (best effort, no wall-clock wait — each
- * advance is one machine step) so the next file starts with no open game.
+ * Leaves no open game behind (best effort): one admin stop works from any
+ * phase — lobby, mid-question, standings — and 409 just means none is open.
  */
-export async function endGame(request: APIRequestContext, token: string): Promise<void> {
-  await request.post('/api/host/game/start', { data: { host_token: token } });
-  for (let i = 0; i < 12; i++) {
-    const view = (await (await request.get('/api/host/game')).json()) as { status: string };
-    if (view.status === 'ended') return;
-    await request.post('/api/host/game/advance', { data: { host_token: token } });
-  }
-  throw new Error('game did not reach `ended` within 12 advances');
+export async function endGame(request: APIRequestContext): Promise<void> {
+  await request.post('/api/host/game/stop');
 }

@@ -1,5 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import type { Database } from 'better-sqlite3';
 import {
   PLAYER_UUID_RE,
@@ -9,6 +8,7 @@ import {
   type HostGameView,
   type HostQuizOption,
 } from '../shared/types.ts';
+import { sessionValid } from './admin.ts';
 import { preloadQuiz } from './join.ts';
 import { logInfo } from './logger.ts';
 import {
@@ -27,7 +27,6 @@ interface GameRow {
   id: number;
   quiz_id: number;
   status: string;
-  host_token: string | null;
   phase: string;
   current_question_id: number | null;
   question_opened_at: string | null;
@@ -37,22 +36,27 @@ interface GameRow {
 const fullGameRow = (db: Database, id: number): GameRow | undefined =>
   db
     .prepare(
-      `SELECT id, quiz_id, status, host_token, phase, current_question_id,
+      `SELECT id, quiz_id, status, phase, current_question_id,
               question_opened_at, question_reveal_at
        FROM game WHERE id = ?`,
     )
     .get(id) as GameRow | undefined;
 
 /**
- * The reveal step — one path, three triggers (host advance, all-answered,
- * restart restore). Phase persists first (AD-4), then the event rides the
- * stream: the host and untagged watchers get the aggregate, each answering
- * player their `result`.
+ * The reveal step — one path, four triggers (host advance, all-answered,
+ * server timer, restart restore). Phase persists first (AD-4), then the event
+ * rides the stream: the host and untagged watchers get the aggregate, each
+ * answering player their `result`.
  */
 const revealQuestion = (db: Database, hub: StreamHub, game: GameRow): boolean => {
   const payload = revealPayload(db, game, undefined);
   if (!payload) return false; // INV-3 violation upstream — the host fallback stays in charge
-  db.prepare("UPDATE game SET phase = 'reveal' WHERE id = ?").run(game.id);
+  // The conditional update is the idempotence lock (2026-12-08): the triggers
+  // may reach the reveal together — exactly one broadcasts, the others no-op.
+  const done = db
+    .prepare("UPDATE game SET phase = 'reveal' WHERE id = ? AND phase = 'question'")
+    .run(game.id);
+  if (done.changes === 0) return true; // another trigger already revealed
   logInfo('reveal', { game_id: game.id, question_id: game.current_question_id });
   hub.broadcastEach((playerUuid) => {
     const per = revealPayload(db, game, playerUuid);
@@ -61,28 +65,92 @@ const revealQuestion = (db: Database, hub: StreamHub, game: GameRow): boolean =>
   return true;
 };
 
+// The pending server-side reveal — one game at a time (INV-4), one timer.
+// unref(): the listening socket keeps the loop alive; an armed reveal must
+// never hold app.close() (the unit tests) hostage.
+let revealTimer: NodeJS.Timeout | undefined;
+
+// Lets the host screen's client-side auto-advance win the race at 0 s — the
+// server reveal is the fallback no dead client can take away.
+const REVEAL_GRACE_MS = 500;
+
+const cancelReveal = (): void => {
+  if (revealTimer) {
+    clearTimeout(revealTimer);
+    revealTimer = undefined;
+  }
+};
+
+/** Arms the server reveal at the persisted deadline — the anti-soft-lock net. */
+const scheduleReveal = (db: Database, hub: StreamHub, game: GameRow): void => {
+  cancelReveal();
+  const delay =
+    Math.max(0, Date.parse(game.question_reveal_at ?? '') - Date.now()) + REVEAL_GRACE_MS;
+  revealTimer = setTimeout(() => {
+    revealTimer = undefined;
+    const fresh = fullGameRow(db, game.id);
+    if (!fresh || fresh.status !== 'running' || fresh.phase !== 'question') return;
+    if (revealQuestion(db, hub, fresh)) {
+      logInfo('window elapsed — server revealed', {
+        game_id: fresh.id,
+        question_id: fresh.current_question_id,
+      });
+    }
+  }, delay);
+  revealTimer.unref();
+};
+
 /**
- * E03-REQ-23 (AD-4) — called once at process start: a question whose window
- * elapsed while the process was down reveals at once instead of leaving the
- * question stuck open. A window still open keeps the phase — the host screen
- * re-arms its timer from the persisted reveal_at and stays the trigger.
+ * Called once at process start (2026-12-08 resilience, supersedes REQ-23's
+ * past-due reveal): a question still open resumes from 0 — the window is
+ * re-armed in full and the server timer takes the reveal back from the (dead
+ * or alive) host screen. Everyone having answered is the one exception: the
+ * question is dead, reveal at once instead of projecting 15 s of nothing.
+ * Nobody is connected at startup; clients pick the fresh window up through
+ * the connect snapshot + question_open replay.
  */
 export function restoreLiveGame(db: Database, hub: StreamHub): void {
   const latest = latestGame(db);
   const game = latest ? fullGameRow(db, latest.id) : undefined;
-  if (!game || game.status !== 'running' || game.phase !== 'question') return;
-  const revealMs = game.question_reveal_at ? Date.parse(game.question_reveal_at) : 0;
-  if (Date.now() < revealMs) return;
-  revealQuestion(db, hub, game);
-  logInfo('boot restored past-due reveal', { game_id: game.id, question_id: game.current_question_id });
+  if (!game || game.status !== 'running' || game.phase !== 'question' || game.current_question_id === null) {
+    return;
+  }
+  const joined = (
+    db.prepare('SELECT COUNT(*) AS n FROM participant WHERE game_id = ?').get(game.id) as {
+      n: number;
+    }
+  ).n;
+  const answered = (
+    db
+      .prepare('SELECT COUNT(*) AS n FROM answer WHERE game_id = ? AND question_id = ?')
+      .get(game.id, game.current_question_id) as { n: number }
+  ).n;
+  if (joined > 0 && answered >= joined) {
+    revealQuestion(db, hub, game);
+    logInfo('boot restored all-answered reveal', { game_id: game.id, question_id: game.current_question_id });
+    return;
+  }
+  const openedAt = isoNow();
+  const revealAt = new Date(Date.now() + QUESTION_DURATION_MS).toISOString();
+  db.prepare('UPDATE game SET question_opened_at = ?, question_reveal_at = ? WHERE id = ?').run(
+    openedAt,
+    revealAt,
+    game.id,
+  );
+  scheduleReveal(db, hub, { ...game, question_reveal_at: revealAt });
+  logInfo('boot re-armed question window', {
+    game_id: game.id,
+    question_id: game.current_question_id,
+    reveal_at: revealAt,
+  });
 }
 
 /**
  * Live game module (E03): the host endpoints and the game state machine, on
- * the SSE vocabulary of epic-live-game-loop/contract.yaml. The host screen is
- * open (no password gate — settled decision); every MUTATING call carries the
- * per-game host token issued once at creation (E03-REQ-19), so a player who
- * opens /host can watch but not act.
+ * the SSE vocabulary of epic-live-game-loop/contract.yaml. Since 2026-12-08
+ * (Hugo) the admin session is the only host credential — every /api/host call
+ * requires it (supersedes the per-game host token, E03-REQ-19), and the admin
+ * may stop a running game (E03-REQ-24).
  */
 export async function liveRoutes(
   app: FastifyInstance,
@@ -90,22 +158,21 @@ export async function liveRoutes(
 ): Promise<void> {
   const { db, hub } = opts;
 
-  const refuseNotHost = (reply: FastifyReply) =>
-    reply.code(403).send({
-      error: { code: 'HOST_FORBIDDEN', message: 'Commande réservée au host de la partie.' },
-    });
+  app.addHook('preHandler', async (req, reply) => {
+    // Plugin-scope hook, but the gate covers the host surface only — the
+    // player answer route (INV-2/INV-5) shares this module and stays open.
+    if (!req.url.startsWith('/api/host')) return;
+    if (!sessionValid(db, req.cookies.sid)) {
+      await reply.code(401).send({
+        error: { code: 'UNAUTHORIZED', message: 'Connecte-toi pour accéder à cet espace.' },
+      });
+    }
+  });
 
-  /** The latest game, only when the token matches its host — otherwise undefined. */
-  const hostGame = (token: unknown): GameRow | undefined => {
-    if (typeof token !== 'string' || token.length === 0) return undefined;
-    const game = db
-      .prepare(
-        `SELECT id, quiz_id, status, host_token, phase, current_question_id,
-                question_opened_at, question_reveal_at
-         FROM game ORDER BY id DESC LIMIT 1`,
-      )
-      .get() as GameRow | undefined;
-    return game && game.host_token === token ? game : undefined;
+  /** The latest game, fully loaded — the session gate above is the authorization. */
+  const currentGame = (): GameRow | undefined => {
+    const latest = latestGame(db);
+    return latest ? fullGameRow(db, latest.id) : undefined;
   };
 
   /** One machine step: open a question — persist first (AD-4), then broadcast. */
@@ -117,6 +184,9 @@ export async function liveRoutes(
               question_opened_at = ?, question_reveal_at = ? WHERE id = ?`,
     ).run(questionId, openedAt, revealAt, game.id);
     logInfo('question open', { game_id: game.id, question_id: questionId, reveal_at: revealAt });
+    // The server clock takes the reveal back from the host screen: its
+    // auto-advance stays the visible path, the timer is the net.
+    scheduleReveal(db, hub, { ...game, question_reveal_at: revealAt });
     hub.broadcast(
       hub.event('question_open', {
         index: questionPosition(db, questionId),
@@ -124,6 +194,33 @@ export async function liveRoutes(
         reveal_at: revealAt,
       }),
     );
+  };
+
+  /** E03-REQ-20 — podium: the game ends, a new one may now be created (INV-4). */
+  const endGame = (game: GameRow): void => {
+    cancelReveal(); // no armed reveal may fire on an ended game
+    db.prepare(
+      `UPDATE game SET status = 'ended', phase = 'podium', current_question_id = NULL,
+              question_opened_at = NULL, question_reveal_at = NULL WHERE id = ?`,
+    ).run(game.id);
+    // One ordered query (same ranking as scoreRows) feeds the top3 and each
+    // phone's own rank — the host connection gets the aggregate only.
+    const ranking = db
+      .prepare(
+        `SELECT p.player_uuid, p.name, p.avatar_id,
+                COALESCE((SELECT SUM(a.points) FROM answer a WHERE a.participant_id = p.id), 0) AS score
+         FROM participant p WHERE p.game_id = ?
+         ORDER BY score DESC, p.joined_at, p.id`,
+      )
+      .all(game.id) as { player_uuid: string; name: string; avatar_id: number; score: number }[];
+    const top3 = ranking.slice(0, 3).map(({ name, avatar_id, score }) => ({ name, avatar_id, score }));
+    logInfo('podium — game ended', { game_id: game.id, players: ranking.length });
+    hub.broadcastEach((playerUuid) => {
+      const rank = playerUuid
+        ? ranking.findIndex((row) => row.player_uuid === playerUuid) + 1
+        : 0;
+      return hub.event('podium', rank > 0 ? { top3, you: { rank } } : { top3 });
+    });
   };
 
   // The setup picker — public read, the session-gated /admin list stays admin-only.
@@ -137,7 +234,7 @@ export async function liveRoutes(
       .all() as HostQuizOption[];
   });
 
-  // E03-REQ-02 / INV-4 — create the single game; the host token is returned only here.
+  // E03-REQ-02 / INV-4 — create the single game; the admin session is the host.
   app.post('/api/host/game', async (req, reply) => {
     const body = (req.body ?? {}) as { quiz_id?: unknown };
     if (typeof body.quiz_id !== 'number' || !Number.isInteger(body.quiz_id)) {
@@ -165,24 +262,48 @@ export async function liveRoutes(
     const existing = latestGame(db);
     if (existing && existing.status !== 'ended') {
       return reply.code(409).send({
-        error: { code: 'GAME_ALREADY_OPEN', message: 'Une partie est déjà en cours. Une seule à la fois !' },
+        error: {
+          code: 'GAME_ALREADY_OPEN',
+          message: 'Une partie est déjà en cours — arrête-la depuis l’écran host pour en lancer une autre.',
+        },
       });
     }
-    const hostToken = randomUUID();
     const result = db
-      .prepare("INSERT INTO game (quiz_id, status, host_token, phase, created_at) VALUES (?, 'lobby', ?, 'lobby', ?)")
-      .run(quiz.id, hostToken, isoNow());
+      .prepare("INSERT INTO game (quiz_id, status, phase, created_at) VALUES (?, 'lobby', 'lobby', ?)")
+      .run(quiz.id, isoNow());
     const created = fullGameRow(db, Number(result.lastInsertRowid));
     logInfo('game created', { game_id: Number(result.lastInsertRowid), quiz_id: quiz.id });
     if (created) hub.broadcast(hub.event('game', gameSnapshot(db, created)));
-    return reply.code(201).send({
-      game_id: Number(result.lastInsertRowid),
-      host_token: hostToken,
-    } satisfies HostGameCreated);
+    return reply.code(201).send({ game_id: Number(result.lastInsertRowid) } satisfies HostGameCreated);
   });
 
-  // Everything the projected screen renders — public read (watch-only host),
-  // never the host_token. The correct choice rides only once revealed (INV-3).
+  // E03-REQ-24 (Hugo, 2026-12-08) — the admin cuts the evening short: the game
+  // ends where it stands (podium semantics — phones land on rank + recap) and
+  // a new one may open at once (INV-4).
+  app.post('/api/host/game/stop', async (_req, reply) => {
+    const game = currentGame();
+    if (!game || game.status === 'ended') {
+      return reply.code(409).send({
+        error: { code: 'INVALID_STATE', message: 'Aucune partie à arrêter.' },
+      });
+    }
+    logInfo('game stopped by admin', { game_id: game.id, phase: game.phase });
+    endGame(game);
+    // The snapshot re-arms the host screen on the podium with fresh scores.
+    const ended = fullGameRow(db, game.id);
+    if (ended) hub.broadcast(hub.event('game', gameSnapshot(db, ended)));
+    return { ok: true };
+  });
+
+  // The admin pages' banner probe — the one-byte answer to « is the evening
+  // running? ». null once the game ended (the banner disappears with it).
+  app.get('/api/host/game/status', async () => {
+    const game = latestGame(db);
+    return { status: game && game.status !== 'ended' ? game.status : null };
+  });
+
+  // Everything the projected screen renders — the correct choice rides only
+  // once revealed (INV-3).
   app.get('/api/host/game', async (_req, reply) => {
     const game = latestGame(db);
     if (!game) {
@@ -224,10 +345,13 @@ export async function liveRoutes(
 
   // E03-REQ-03 — lobby → question 1. The host may start past stragglers; the
   // warning is the host screen's business, never a server block.
-  app.post('/api/host/game/start', async (req, reply) => {
-    const body = (req.body ?? {}) as { host_token?: unknown };
-    const game = hostGame(body.host_token);
-    if (!game) return refuseNotHost(reply);
+  app.post('/api/host/game/start', async (_req, reply) => {
+    const game = currentGame();
+    if (!game) {
+      return reply.code(404).send({
+        error: { code: 'NO_GAME', message: 'Aucune partie pour l’instant.' },
+      });
+    }
     if (game.status !== 'lobby') {
       return reply.code(409).send({
         error: { code: 'INVALID_STATE', message: 'La partie a déjà commencé.' },
@@ -247,10 +371,13 @@ export async function liveRoutes(
   });
 
   // E03-REQ-11/14/15/20 — one keypress, one step through the machine.
-  app.post('/api/host/game/advance', async (req, reply) => {
-    const body = (req.body ?? {}) as { host_token?: unknown };
-    const game = hostGame(body.host_token);
-    if (!game) return refuseNotHost(reply);
+  app.post('/api/host/game/advance', async (_req, reply) => {
+    const game = currentGame();
+    if (!game) {
+      return reply.code(404).send({
+        error: { code: 'NO_GAME', message: 'Aucune partie pour l’instant.' },
+      });
+    }
     if (game.status !== 'running' || game.current_question_id === null) {
       return reply.code(409).send({
         error: { code: 'INVALID_STATE', message: 'La partie n’est pas en cours.' },
@@ -286,29 +413,7 @@ export async function liveRoutes(
         openQuestion(game, next.id);
         return { ok: true };
       }
-      // E03-REQ-20 — podium: the game ends, a new one may now be created (INV-4).
-      db.prepare(
-        `UPDATE game SET status = 'ended', phase = 'podium', current_question_id = NULL,
-                question_opened_at = NULL, question_reveal_at = NULL WHERE id = ?`,
-      ).run(game.id);
-      // One ordered query (same ranking as scoreRows) feeds the top3 and each
-      // phone's own rank — the host connection gets the aggregate only.
-      const ranking = db
-        .prepare(
-          `SELECT p.player_uuid, p.name, p.avatar_id,
-                  COALESCE((SELECT SUM(a.points) FROM answer a WHERE a.participant_id = p.id), 0) AS score
-           FROM participant p WHERE p.game_id = ?
-           ORDER BY score DESC, p.joined_at, p.id`,
-        )
-        .all(game.id) as { player_uuid: string; name: string; avatar_id: number; score: number }[];
-      const top3 = ranking.slice(0, 3).map(({ name, avatar_id, score }) => ({ name, avatar_id, score }));
-      logInfo('podium — game ended', { game_id: game.id, players: ranking.length });
-      hub.broadcastEach((playerUuid) => {
-        const rank = playerUuid
-          ? ranking.findIndex((row) => row.player_uuid === playerUuid) + 1
-          : 0;
-        return hub.event('podium', rank > 0 ? { top3, you: { rank } } : { top3 });
-      });
+      endGame(game);
       return { ok: true };
     }
 
@@ -341,8 +446,7 @@ export async function liveRoutes(
         error: { code: 'INVALID_ANSWER', message: 'Réponse invalide.' },
       });
     }
-    const latest = latestGame(db);
-    const game = latest ? fullGameRow(db, latest.id) : undefined;
+    const game = currentGame();
     if (!game || game.status !== 'running' || game.phase !== 'question' || game.current_question_id === null) {
       return reply.code(409).send({
         error: { code: 'INVALID_STATE', message: 'Aucune question n’est ouverte pour l’instant.' },

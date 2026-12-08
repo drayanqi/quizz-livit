@@ -8,7 +8,6 @@
 schema:                                   # extends the minimal game row created by E02 (see epic-player-join/contract.yaml)
   game_additions:
     status: "lobby | running | ended"     # E02 creates it as "lobby"
-    host_token: text (UUIDv4)             # issued once at game creation, returned only to the creating client
     current_question_id: integer null, foreign key -> question.id
     question_opened_at: text (ISO-8601 UTC) null
     question_reveal_at: text (ISO-8601 UTC) null   # opened_at + 15 000; persisted so a restart can judge past-due
@@ -24,24 +23,26 @@ schema:                                   # extends the minimal game row created
     position: integer                     # 1-based arrival order within the question (prior answers + 1)
 
 rules:
-  - "QUESTION_DURATION_MS = 15 000. IF the window ends or every joined player has answered, THEN the server pushes the reveal (no dead time waiting for the clock)."
+  - "QUESTION_DURATION_MS = 15 000. IF the window ends or every joined player has answered, THEN the server pushes the reveal (no dead time waiting for the clock). The server arms a timer on the persisted deadline at question open — the host screen's auto-advance stays the visible path, the timer is the fallback no dead client can take away (2026-12-08 resilience). The reveal is idempotent: host advance, all-answered, timer and restore may race, exactly one broadcasts."
   - "Scoring: a correct answer earns 500 + round(500 * remaining_ms / 15 000) — between 500 and 1 000 points; a wrong or missing answer earns 0."
   - "position (the answer column) = arrival order among that question's answers (1 = fastest); ties break by answer id. The DISPLAYED rank — reveal result.position — counts correct answers only: « 1er = premier à avoir trouvé », null on a wrong answer (Hugo, 2026-12-07)."
   - "First answer stands: a second submission from the same player for the live question is refused (JSON error envelope)."
   - "An answer arriving after the question closed is refused and the question counts as missed — « Pas de réponse — 0 pt »; no answer row is written for a miss."
   - "Missed questions leave no row; the recap (E04) derives them as questions without one."
-  - "Every answer is persisted before the reveal (AD-4). On process restart the game is restored from SQLite; a past-due reveal is pushed at once."
-  - "INV-4: a second game is refused while another waits or runs; a new game may be created once the previous has ended."
+  - "Every answer is persisted before the reveal (AD-4). On process restart the game is restored from SQLite (supersedes the 2026-12-07 past-due rule, 2026-12-08): a question still open resumes from 0 — the window is re-armed in full and the server timer re-armed with it; if every seat already answered, the dead question reveals at once instead of being re-projected. Answers recorded before the outage keep their points."
+  - "INV-4: a second game is refused while another waits or runs; a new game may be created once the previous has ended (a stopped game frees the slot at once)."
+  - "Host authorization (2026-12-08, Hugo): the admin session is the only host credential — every /api/host call and the host stream (role=host) refuse without it (E03-REQ-26); the per-game host token is retired."
 
 post_endpoints:
-  - "POST /api/host/game         — { quiz_id } -> creates the single game (status lobby) and returns host_token once; refuses if a game waits/runs or the picked quiz holds no question (E03-REQ-02)"
-  - "POST /api/host/game/start   — { host_token } -> lobby -> question 1 opens (E03-REQ-03)"
-  - "POST /api/host/game/advance — { host_token } -> one keypress, one step: question -> reveal (early), reveal -> standings, standings -> next question, last standings -> podium (E03-REQ-14, E03-REQ-15)"
+  - "POST /api/host/game         — { quiz_id } -> creates the single game (status lobby); refuses if a game waits/runs or the picked quiz holds no question (E03-REQ-02)"
+  - "POST /api/host/game/start   — lobby -> question 1 opens (E03-REQ-03)"
+  - "POST /api/host/game/advance — one keypress, one step: question -> reveal (early), reveal -> standings, standings -> next question, last standings -> podium (E03-REQ-14, E03-REQ-15)"
+  - "POST /api/host/game/stop    — ends the game where it stands with podium semantics (every phone gets its rank + recap CTA) and frees the single-game slot (E03-REQ-25)"
   - "POST /api/answers           — { player_uuid, question_id, choice_id } -> recorded with the server timestamp; the optimistic UI needs nothing back but 200 (E03-REQ-07)"
 
 sse_events:                               # on the transport owned by E02 (GET /api/stream); a `game` snapshot is always sent first on (re)connect
   - "game          — full state snapshot { status, phase, question_index, scores } — source of truth for every (re)connect (AD-4 restart, drop recovery)"
-  - "question_open — { index, opened_at, reveal_at } — content is already preloaded (INV-1); clients run the countdown locally"
+  - "question_open — { index, opened_at, reveal_at } — content is already preloaded (INV-1); clients run the countdown locally. Replayed to a phone (re)connecting during an open question — a reload or a restart's re-armed window puts its countdown back (2026-12-08)"
   - "answer_count  — { answered } — tick during a live question (see the INV-2 reading below)"
   - "reveal        — { index, correct_choice_id, result? } — result is personal per player connection: { choice_id, correct, points, position }; position = arrival rank among the question's CORRECT answers (null when wrong); the host connection gets the aggregate"
   - "standings     — { ranking: [{ name, avatar_id, score }] } — between questions, host screen"

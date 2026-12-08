@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
-import { TINY_PNG, endGame, hostTokenOf, loginAdmin, seedQuiz } from './helpers';
+import { TINY_PNG, endGame, loginAdmin, seedQuiz } from './helpers';
 
 /**
  * E03/E04 — the whole live loop with three players on separate contexts:
@@ -14,7 +14,6 @@ import { TINY_PNG, endGame, hostTokenOf, loginAdmin, seedQuiz } from './helpers'
 let api: APIRequestContext;
 let host: Page;
 let p1: Page, p2: Page, p3: Page;
-let hostToken = '';
 const contexts: BrowserContext[] = [];
 
 const QUIZ = 'Grand Quiz du Soir';
@@ -48,7 +47,9 @@ test.beforeAll(async ({ browser }) => {
     { text: 'Q3 — fin', choices: ['R1', 'R2', 'R3', 'R4'], correct: 0 },
   ]);
 
-  const hostContext = await browser.newContext();
+  // The admin session is the host credential (2026-12-08): the projected
+  // laptop context carries the logged-in storageState straight into /host.
+  const hostContext = await browser.newContext({ storageState: await api.storageState() });
   contexts.push(hostContext);
   host = await hostContext.newPage();
 
@@ -74,7 +75,7 @@ test.beforeAll(async ({ browser }) => {
 // Close the SSE-holding pages first: Chrome caps live connections per host at
 // 6 and the browser is shared across files (workers:1).
 test.afterAll(async () => {
-  if (hostToken) await endGame(api, hostToken); // while `api` is still open
+  await endGame(api); // while `api` is still open
   await Promise.all(contexts.map((context) => context.close()));
 });
 
@@ -92,7 +93,6 @@ test('le host crée la partie — QR géant vers /play et salon vide', async () 
   await expect(host.getByText('Scannez pour rejoindre la partie')).toBeVisible();
   await expect(host.locator('img.qr')).toBeVisible();
   await expect(host.getByText('En attente des joueurs…')).toBeVisible();
-  hostToken = (await hostTokenOf(host)) ?? '';
 });
 
 test('trois joueurs rejoignent — le salon les affiche en direct', async () => {
@@ -232,5 +232,4 @@ test('relancer depuis le podium ouvre une nouvelle partie', async () => {
   await expect(host.getByText('Choisis le quiz de la soirée')).toBeVisible();
   await host.getByRole('button', { name: QUIZ }).click();
   await expect(host.getByText('Scannez pour rejoindre la partie')).toBeVisible();
-  hostToken = (await hostTokenOf(host)) ?? hostToken;
 });

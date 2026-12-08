@@ -4,7 +4,6 @@ import {
   OVERSIZED_PNG,
   TINY_PNG,
   endGame,
-  hostTokenOf,
   loginAdmin,
   seedQuiz,
 } from './helpers';
@@ -255,7 +254,12 @@ test('le bouton Jouer crée la partie et projette /host dans le même onglet', a
   await expect(ui.getByText('En attente des joueurs…')).toBeVisible();
   await expect(ui.locator('img.qr')).toHaveAttribute('src', /^data:image\/png/);
 
+  // The banner follows the open game across the admin pages.
+  await ui.goto('/admin');
+  await expect(ui.getByText('Une partie est en cours.')).toBeVisible();
+  await ui.getByRole('button', { name: 'Reprendre' }).click();
+  await expect(ui).toHaveURL(/\/host$/);
+
   // Leave no open game behind: the next file needs a clean slate (INV-4).
-  const token = await hostTokenOf(ui);
-  if (token) await endGame(api, token);
+  await endGame(api);
 });

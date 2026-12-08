@@ -99,7 +99,7 @@ export interface PreloadQuiz {
 // ── E03 — live game protocol (epic-live-game-loop/contract.yaml) ──
 
 /** E03-REQ-05 — the locked answer window, counted down locally by every client. */
-export const QUESTION_DURATION_MS = 15_000;
+export const QUESTION_DURATION_MS = Number(process.env.QUESTION_DURATION_MS ?? 15_000);
 
 /** The game row's coarse status — INV-4 keys on it (a new game only after `ended`). */
 export type GameStatus = 'lobby' | 'running' | 'ended';
@@ -176,17 +176,16 @@ export interface HostGameView extends GameSnapshot {
   correct_choice_id?: number;
 }
 
-/** GET /api/host/quizzes — the host setup picker (public read). */
+/** GET /api/host/quizzes — the host setup picker (admin session required). */
 export interface HostQuizOption {
   id: number;
   name: string;
   question_count: number;
 }
 
-/** POST /api/host/game — creation response; the token is returned only here (E03-REQ-02). */
+/** POST /api/host/game — creation response (E03-REQ-02). */
 export interface HostGameCreated {
   game_id: number;
-  host_token: string;
 }
 
 /** POST /api/answers body (E03 contract post_endpoints) — the live question's one allowed call. */

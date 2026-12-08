@@ -37,6 +37,20 @@ body {
   padding: 24px 16px 48px;
 }
 
+/* The admin pages' live-game banner — Gold, the evening's color. */
+.game-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
 .stub {
   min-height: 100vh;
   display: flex;

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { HostGameCreated, Question, Quiz } from '../shared/types.ts';
 import { api } from './api.ts';
-import { HostApp, TOKEN_KEY } from './HostApp.tsx';
+import { Gate } from './Gate.tsx';
+import { HostApp } from './HostApp.tsx';
 import { LivitLogo } from './LivitLogo.tsx';
 import { PlayApp } from './PlayApp.tsx';
 import { RecapApp } from './RecapApp.tsx';
@@ -104,57 +105,46 @@ function AdminApp({ path, go }: { path: string; go: (to: string) => void }): Rea
   }
   if (route.page === 'editor') {
     const quiz = quizzes?.find((q) => q.id === route.id);
-    return <EditorShell quiz={quiz} go={go} />;
+    return (
+      <>
+        <GameBanner go={go} />
+        <EditorShell quiz={quiz} go={go} />
+      </>
+    );
   }
-  return <QuizList quizzes={quizzes ?? []} go={go} refresh={refresh} />;
+  return (
+    <>
+      <GameBanner go={go} />
+      <QuizList quizzes={quizzes ?? []} go={go} refresh={refresh} />
+    </>
+  );
 }
 
-/** The shared-password gate (E01-REQ-01, E01-REQ-02). */
-function Gate({ onAuthed }: { onAuthed: () => void }): ReactNode {
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api('/admin/login', {
-        method: 'POST',
-        body: JSON.stringify({ password }),
-      });
-      onAuthed();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inattendue.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
+/**
+ * The evening's banner (2026-12-08): on every admin page, an open game is
+ * announced with a one-tap road back to the stage. Gone once the game ends.
+ */
+function GameBanner({ go }: { go: (to: string) => void }): ReactNode {
+  const [status, setStatus] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ status: string | null }>('/api/host/game/status')
+      .then((s) => setStatus(s.status))
+      .catch(() => {}); // no banner on a network blip — the page itself will complain
+  }, []);
+  if (!status) return null;
   return (
-    <main className="page stub">
-      <form className="gate" onSubmit={submit}>
-        <h1 className="wordmark">LIVIT</h1>
-        <p className="tagline">Espace admin</p>
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Mot de passe"
-          aria-label="Mot de passe"
-          autoFocus
-        />
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <button className="primary" disabled={busy || password.length === 0}>
-          Entrer
-        </button>
-      </form>
-    </main>
+    <div className="game-banner" role="status">
+      <span>Une partie est en cours.</span>
+      <button
+        type="button"
+        className="primary"
+        onClick={() => {
+          go('/host');
+        }}
+      >
+        Reprendre
+      </button>
+    </div>
   );
 }
 
@@ -277,15 +267,14 @@ function QuizList({
       await refresh();
     });
 
-  // « Jouer » = create the game here and hand this tab the host command,
-  // then project /host in the same tab (the token survives the navigation).
+  // « Jouer » = create the game here, then project /host in the same tab —
+  // the admin session in this browser is the host credential (2026-12-08).
   const play = (quiz: Quiz) =>
     void run(async () => {
-      const created = await api<HostGameCreated>('/api/host/game', {
+      await api<HostGameCreated>('/api/host/game', {
         method: 'POST',
         body: JSON.stringify({ quiz_id: quiz.id }),
       });
-      sessionStorage.setItem(TOKEN_KEY, created.host_token);
       go('/host');
     });
 

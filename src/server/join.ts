@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { Database } from 'better-sqlite3';
 import { AVATAR_COUNT, PLAYER_UUID_RE, type PreloadQuiz } from '../shared/types.ts';
+import { sessionValid } from './admin.ts';
 import { logInfo } from './logger.ts';
-import { gameSnapshot, latestGame, podiumPayload, revealPayload, type StreamHub } from './stream.ts';
+import { gameSnapshot, latestGame, podiumPayload, questionPosition, revealPayload, type StreamHub } from './stream.ts';
 // E02 contract rules: name is required, 1..20 characters, no moderation.
 const NAME_MAX = 20;
 
@@ -63,8 +64,10 @@ export function preloadQuiz(db: Database, quizId: number): PreloadQuiz | undefin
  * Join module (E02): participant identity, join/ready/restore API, the quiz
  * preload payload and the one SSE transport (AD-3). Unauthenticated by design —
  * players are their localStorage UUID (INV-5); the admin guard never sees
- * these routes (plugin scope, like media). The stream hub is shared with E03's
- * live module so game events ride the same connection.
+ * these routes (plugin scope, like media). One exception on the transport:
+ * the host stream (`role=host`) requires the admin session (2026-12-08).
+ * The stream hub is shared with E03's live module so game events ride the
+ * same connection.
  */
 export async function joinRoutes(
   app: FastifyInstance,
@@ -84,6 +87,13 @@ export async function joinRoutes(
     if (!isHost && playerUuid === null) {
       return reply.code(400).send({
         error: { code: 'INVALID_STREAM_CLIENT', message: 'Flux indisponible.' },
+      });
+    }
+    // The host channel is the admin's (2026-12-08, Hugo): a phone cannot ride
+    // the aggregate stream — players connect with their uuid instead.
+    if (isHost && !sessionValid(db, req.cookies.sid)) {
+      return reply.code(401).send({
+        error: { code: 'UNAUTHORIZED', message: 'Connecte-toi pour accéder à cet espace.' },
       });
     }
     reply.hijack();
@@ -120,6 +130,25 @@ export async function joinRoutes(
         if (replay) {
           hub.send(raw, hub.event('reveal', replay));
           logInfo('sse replay reveal', { index: replay.index, role: isHost ? 'host' : 'player' });
+        }
+      }
+      // 2026-12-08 resilience — a (re)connect during an open question replays
+      // the window: the snapshot carries the phase but no deadline, so a phone
+      // that reloaded mid-question (or lands on a restart's re-armed window)
+      // gets its countdown back. The host re-arms from the GET view instead.
+      if (game.phase === 'question' && !isHost && game.current_question_id !== null) {
+        const row = db
+          .prepare('SELECT question_opened_at, question_reveal_at FROM game WHERE id = ?')
+          .get(game.id) as { question_opened_at: string | null; question_reveal_at: string | null };
+        if (row.question_opened_at && row.question_reveal_at) {
+          hub.send(
+            raw,
+            hub.event('question_open', {
+              index: questionPosition(db, game.current_question_id),
+              opened_at: row.question_opened_at,
+              reveal_at: row.question_reveal_at,
+            }),
+          );
         }
       }
       // E04-REQ-05 — a (re)connect during the podium replays the push the same

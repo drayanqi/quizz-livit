@@ -23,6 +23,11 @@ const UUID_A = '3fa85f64-5717-45c2-b3fc-2c963f66afa6';
 const UUID_B = '6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b';
 const UUID_C = '08994f26-5b4a-4b9d-8a92-3a9c4f6b7c21';
 
+// The admin session the host calls ride (2026-12-08: the admin is the host).
+const SESSION_SID = 'test-session';
+const hostCookies = { sid: SESSION_SID };
+const hostHeaders = { accept: 'text/event-stream', cookie: `sid=${SESSION_SID}` };
+
 interface Ctx {
   app: Awaited<ReturnType<typeof buildApp>>;
   dir: string;
@@ -32,9 +37,23 @@ function tempDir(prefix: string): string {
   return mkdtempSync(joinPath(tmpdir(), prefix));
 }
 
+/** One admin session row — direct INSERT: the login throttle caps at 10/min. */
+function seedSession(dir: string): void {
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    db.prepare('INSERT INTO session (sid, created_at) VALUES (?, ?)').run(
+      SESSION_SID,
+      new Date().toISOString(),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 async function withApp(fn: (ctx: Ctx) => Promise<void>): Promise<void> {
   const dir = tempDir('quizz-livit-live-');
   const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   try {
     await fn({ app, dir });
   } finally {
@@ -70,13 +89,21 @@ function seedQuiz(dir: string, questionCount: number, name = 'Quiz de la soirée
 }
 
 const createGame = (app: Ctx['app'], quizId: number) =>
-  app.inject({ method: 'POST', url: '/api/host/game', payload: { quiz_id: quizId } });
+  app.inject({
+    method: 'POST',
+    url: '/api/host/game',
+    payload: { quiz_id: quizId },
+    cookies: hostCookies,
+  });
 
-const startGame = (app: Ctx['app'], hostToken: string) =>
-  app.inject({ method: 'POST', url: '/api/host/game/start', payload: { host_token: hostToken } });
+const startGame = (app: Ctx['app']) =>
+  app.inject({ method: 'POST', url: '/api/host/game/start', cookies: hostCookies });
 
-const advance = (app: Ctx['app'], hostToken: string) =>
-  app.inject({ method: 'POST', url: '/api/host/game/advance', payload: { host_token: hostToken } });
+const advance = (app: Ctx['app']) =>
+  app.inject({ method: 'POST', url: '/api/host/game/advance', cookies: hostCookies });
+
+const stopGame = (app: Ctx['app']) =>
+  app.inject({ method: 'POST', url: '/api/host/game/stop', cookies: hostCookies });
 
 const join = (app: Ctx['app'], uuid: string, name: string) =>
   app.inject({
@@ -145,14 +172,13 @@ function gameRow(dir: string) {
   try {
     return db
       .prepare(
-        `SELECT id, quiz_id, status, host_token, phase, current_question_id,
+        `SELECT id, quiz_id, status, phase, current_question_id,
                 question_opened_at, question_reveal_at FROM game ORDER BY id DESC LIMIT 1`,
       )
       .get() as {
       id: number;
       quiz_id: number;
       status: string;
-      host_token: string;
       phase: string;
       current_question_id: number | null;
       question_opened_at: string | null;
@@ -168,6 +194,7 @@ async function withServer(
 ): Promise<void> {
   const dir = tempDir('quizz-livit-live-sse-');
   const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   await app.listen({ port: 0, host: '127.0.0.1' });
   const address = app.server.address();
   const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
@@ -241,29 +268,27 @@ test('GET / redirects players straight to /play (E03 — the bare domain confuse
   });
 });
 
-test('game creation returns the host token once; a second game is refused (E03-REQ-02, INV-4)', async () => {
+test('game creation opens the single game; a second is refused (E03-REQ-02, INV-4)', async () => {
   await withApp(async ({ app, dir }) => {
     const quizId = seedQuiz(dir, 2);
     // No game row yet — the host view answers 404 (matrix AD-4 error column).
-    const void_ = await app.inject({ method: 'GET', url: '/api/host/game' });
+    const void_ = await app.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies });
     assert.equal(void_.statusCode, 404);
     assert.equal(void_.json().error.code, 'NO_GAME');
 
     const res = await createGame(app, quizId);
     assert.equal(res.statusCode, 201);
-    const created = res.json() as { game_id: number; host_token: string };
-    assert.match(created.host_token, /^[0-9a-f-]{36}$/i);
+    assert.ok((res.json() as { game_id: number }).game_id > 0);
 
     const row = gameRow(dir);
     assert.equal(row.status, 'lobby');
     assert.equal(row.phase, 'lobby');
-    assert.equal(row.host_token, created.host_token);
     assert.equal(row.current_question_id, null);
 
     const refused = await createGame(app, quizId);
     assert.equal(refused.statusCode, 409, 'INV-4 — one game at a time');
     assert.equal(refused.json().error.code, 'GAME_ALREADY_OPEN');
-    assert.match(refused.json().error.message, /Une seule/);
+    assert.match(refused.json().error.message, /déjà en cours/);
   });
 });
 
@@ -279,46 +304,147 @@ test('an empty quiz is refused in French; an unknown quiz too (E03-REQ-22)', asy
     assert.equal(unknown.statusCode, 404);
     assert.equal(unknown.json().error.code, 'QUIZ_NOT_FOUND');
 
-    const invalid = await app.inject({ method: 'POST', url: '/api/host/game', payload: {} });
+    const invalid = await app.inject({
+      method: 'POST',
+      url: '/api/host/game',
+      payload: {},
+      cookies: hostCookies,
+    });
     assert.equal(invalid.statusCode, 400);
     assert.equal(invalid.json().error.code, 'INVALID_QUIZ');
   });
 });
 
-test('mutating host calls are gated by the per-game token; reads stay open (E03-REQ-19)', async () => {
+test('the host surfaces are admin-only: every /api/host call refuses without a session (Hugo, 2026-12-08)', async () => {
   await withApp(async ({ app, dir }) => {
-    const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
-
-    for (const [call, body] of [
-      ['/api/host/game/start', {}],
-      ['/api/host/game/start', { host_token: 'not-the-token' }],
-      ['/api/host/game/advance', {}],
-      ['/api/host/game/advance', { host_token: 'not-the-token' }],
+    seedQuiz(dir, 2);
+    for (const call of [
+      { method: 'GET', url: '/api/host/quizzes' },
+      { method: 'GET', url: '/api/host/game' },
+      { method: 'GET', url: '/api/host/game/status' },
+      { method: 'POST', url: '/api/host/game', payload: { quiz_id: 1 } },
+      { method: 'POST', url: '/api/host/game/start' },
+      { method: 'POST', url: '/api/host/game/advance' },
+      { method: 'POST', url: '/api/host/game/stop' },
     ] as const) {
-      const res = await app.inject({ method: 'POST', url: call, payload: body });
-      assert.equal(res.statusCode, 403, `${call} with ${JSON.stringify(body)}`);
-      assert.equal(res.json().error.code, 'HOST_FORBIDDEN');
+      const res = await app.inject(call);
+      assert.equal(res.statusCode, 401, call.url);
+      assert.equal(res.json().error.code, 'UNAUTHORIZED');
+      assert.match(res.json().error.message, /Connecte-toi/);
     }
-    assert.equal(gameRow(dir).phase, 'lobby', 'no refused call moved the machine');
+  });
+});
 
-    // A player watching /host gets the read-only view — and never the token.
-    const view = await app.inject({ method: 'GET', url: '/api/host/game' });
-    assert.equal(view.statusCode, 200);
-    assert.equal(JSON.stringify(view.json()).includes(created.host_token), false);
+test('the host stream is admin-only too; players keep their own channel (Hugo, 2026-12-08)', async () => {
+  await withServer(async ({ app, base, dir }) => {
+    const quizId = seedQuiz(dir, 1);
+    await createGame(app, quizId);
+    const refused = await fetch(`${base}/api/stream?role=host`, {
+      headers: { accept: 'text/event-stream' },
+    });
+    assert.equal(refused.status, 401);
+    await refused.body?.cancel();
+
+    const controller = new AbortController();
+    try {
+      const host = await fetch(`${base}/api/stream?role=host`, {
+        signal: controller.signal,
+        headers: hostHeaders,
+      });
+      assert.equal(host.status, 200);
+      await within(nextEvent(sseReader(host.body!), 'game'), 1000);
+
+      // The player channel stays open without any session (INV-5).
+      const player = await fetch(`${base}/api/stream?player=${UUID_A}`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      assert.equal(player.status, 200);
+    } finally {
+      controller.abort();
+    }
+  });
+});
+
+test('the admin stops a running game: phones get their podium, a new game may open (E03-REQ-24)', async () => {
+  await withServer(async ({ app, base, dir }) => {
+    const quizId = seedQuiz(dir, 2);
+    await createGame(app, quizId);
+    await join(app, UUID_A, 'Léa');
+
+    const controller = new AbortController();
+    try {
+      const stream = await fetch(`${base}/api/stream?player=${UUID_A}`, {
+        signal: controller.signal,
+        headers: { accept: 'text/event-stream' },
+      });
+      const events = sseReader(stream.body!);
+      await within(nextEvent(events, 'game'), 1000);
+      await startGame(app);
+      await within(nextEvent(events, 'question_open'), 1000);
+
+      const stopped = await stopGame(app);
+      assert.equal(stopped.statusCode, 200);
+
+      const podium = JSON.parse((await within(nextEvent(events, 'podium'), 1000)).data) as PodiumEvent;
+      assert.deepEqual(podium.you, { rank: 1 }, 'Léa keeps a rank — her recap CTA works');
+
+      const row = gameRow(dir);
+      assert.equal(row.status, 'ended');
+      assert.equal(row.phase, 'podium');
+      assert.equal(row.current_question_id, null);
+
+      // The host view is already the podium — and INV-4 reopens creation.
+      const view = (
+        await app.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies })
+      ).json() as GameSnapshot;
+      assert.equal(view.status, 'ended');
+      assert.equal(view.phase, 'podium');
+      const fresh = await createGame(app, quizId);
+      assert.equal(fresh.statusCode, 201, 'a stopped game frees the single slot at once');
+    } finally {
+      controller.abort();
+    }
+  });
+});
+
+test('stop refuses when no game waits or runs (E03-REQ-24)', async () => {
+  await withApp(async ({ app }) => {
+    const res = await stopGame(app);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.json().error.code, 'INVALID_STATE');
+  });
+});
+
+test('the status probe follows the game for the admin pages\u2019 banner (2026-12-08)', async () => {
+  await withApp(async ({ app, dir }) => {
+    const quizId = seedQuiz(dir, 1);
+    const status = async () =>
+      (await app.inject({ method: 'GET', url: '/api/host/game/status', cookies: hostCookies })).json() as {
+        status: string | null;
+      };
+    assert.equal((await status()).status, null, 'no game — no banner');
+
+    await createGame(app, quizId);
+    assert.equal((await status()).status, 'lobby');
+    await startGame(app);
+    assert.equal((await status()).status, 'running');
+
+    await stopGame(app);
+    assert.equal((await status()).status, null, 'the ended game frees the banner');
   });
 });
 
 test('start opens question 1 with the 15 000 ms window, on the stream and in SQLite (E03-REQ-05)', async () => {
   await withServer(async ({ app, base, dir }) => {
     const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
 
     const controller = new AbortController();
     try {
       const stream = await fetch(`${base}/api/stream?role=host`, {
         signal: controller.signal,
-        headers: { accept: 'text/event-stream' },
+        headers: hostHeaders,
       });
       assert.equal(stream.status, 200);
       const events = sseReader(stream.body!);
@@ -329,7 +455,7 @@ test('start opens question 1 with the 15 000 ms window, on the stream and in SQL
       assert.equal((JSON.parse(snapshot.data) as GameSnapshot).phase, 'lobby');
 
       const startedAt = Date.now();
-      const start = await startGame(app, created.host_token);
+      const start = await startGame(app);
       assert.equal(start.statusCode, 200);
 
       const open = await within(nextEvent(events, 'question_open'), 1000);
@@ -345,7 +471,7 @@ test('start opens question 1 with the 15 000 ms window, on the stream and in SQL
       assert.equal(row.question_reveal_at, payload.reveal_at);
 
       // A second start is refused — the machine only moves forward.
-      const again = await startGame(app, created.host_token);
+      const again = await startGame(app);
       assert.equal(again.statusCode, 409);
       assert.equal(again.json().error.code, 'INVALID_STATE');
     } finally {
@@ -358,7 +484,7 @@ test('start opens question 1 with the 15 000 ms window, on the stream and in SQL
 test('advance chains reveal → standings → next question → podium, one step per call (E03-REQ-11/14/15/20)', async () => {
   await withServer(async ({ app, base, dir }) => {
     const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     // Two joined players — the interim standings rank everyone at 0 (3.2 seam).
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_B, 'Karim');
@@ -368,15 +494,15 @@ test('advance chains reveal → standings → next question → podium, one step
     try {
       const stream = await fetch(`${base}/api/stream?role=host`, {
         signal: controller.signal,
-        headers: { accept: 'text/event-stream' },
+        headers: hostHeaders,
       });
       const events = sseReader(stream.body!);
       await within(nextEvent(events, 'game'), 1000); // connect snapshot (lobby)
-      await startGame(app, created.host_token);
+      await startGame(app);
       const first = await within(nextEvent(events, 'question_open'), 1000);
       assert.equal((JSON.parse(first.data) as QuestionOpenEvent).index, 1);
 
-      await advance(app, created.host_token);
+      await advance(app);
       const reveal = await within(nextEvent(events, 'reveal'), 1000);
       assert.deepEqual(JSON.parse(reveal.data) as RevealEvent, {
         index: 1,
@@ -384,7 +510,7 @@ test('advance chains reveal → standings → next question → podium, one step
       });
       assert.equal(gameRow(dir).phase, 'reveal');
 
-      await advance(app, created.host_token);
+      await advance(app);
       const standings = await within(nextEvent(events, 'standings'), 1000);
       const ranking = (JSON.parse(standings.data) as StandingsEvent).ranking;
       assert.deepEqual(
@@ -396,15 +522,15 @@ test('advance chains reveal → standings → next question → podium, one step
         'no answers exist yet — the recorded-so-far ranking at 0 points (3.2 adds speed scoring)',
       );
 
-      await advance(app, created.host_token);
+      await advance(app);
       const second = await within(nextEvent(events, 'question_open'), 1000);
       assert.equal((JSON.parse(second.data) as QuestionOpenEvent).index, 2);
 
-      await advance(app, created.host_token);
+      await advance(app);
       await within(nextEvent(events, 'reveal'), 1000);
-      await advance(app, created.host_token);
+      await advance(app);
       await within(nextEvent(events, 'standings'), 1000);
-      await advance(app, created.host_token);
+      await advance(app);
       const podium = await within(nextEvent(events, 'podium'), 1000);
       const top3 = (JSON.parse(podium.data) as PodiumEvent).top3;
       assert.equal(top3.length, 2, 'top 3 = the whole room here');
@@ -423,7 +549,7 @@ test('advance chains reveal → standings → next question → podium, one step
     assert.equal(row.current_question_id, null);
 
     // The machine is closed: advance past the podium is refused, and INV-4 reopens.
-    const after = await advance(app, created.host_token);
+    const after = await advance(app);
     assert.equal(after.statusCode, 409);
     assert.equal(after.json().error.code, 'INVALID_STATE');
     const fresh = await createGame(app, quizId);
@@ -434,9 +560,10 @@ test('advance chains reveal → standings → next question → podium, one step
 test('the live game survives a restart — a second app instance on the same SQLite (AD-4)', async () => {
   const dir = tempDir('quizz-livit-live-restart-');
   const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   const quizId = seedQuiz(dir, 2);
-  const created = (await createGame(appA, quizId)).json() as { host_token: string };
-  await startGame(appA, created.host_token);
+  await createGame(appA, quizId);
+  await startGame(appA);
   await appA.close();
 
   // — the app process restarts on the same data dir —
@@ -446,15 +573,15 @@ test('the live game survives a restart — a second app instance on the same SQL
   const baseB = `http://127.0.0.1:${typeof addressB === 'object' && addressB ? addressB.port : 0}`;
   const controller = new AbortController();
   try {
-    const view = await appB.inject({ method: 'GET', url: '/api/host/game' });
+    const view = await appB.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies });
     assert.equal(view.statusCode, 200);
     const state = view.json() as GameSnapshot & { reveal_at: string | null };
     assert.equal(state.status, 'running');
     assert.equal(state.phase, 'question');
     assert.equal(state.question_index, 1);
 
-    // E03-REQ-24 — a phone reconnecting mid-question (window still open) gets
-    // the snapshot and the question view IS the current truth: no reveal
+    // E03-REQ-24 — a phone reconnecting mid-question gets the snapshot, then
+    // the window replay (2026-12-08) that re-arms its countdown. No reveal
     // replay exists to fake a state the machine never reached.
     const stream = await fetch(`${baseB}/api/stream?player=${UUID_A}`, {
       signal: controller.signal,
@@ -463,15 +590,20 @@ test('the live game survives a restart — a second app instance on the same SQL
     const events = sseReader(stream.body!);
     const snapshot = await within(nextEvent(events, 'game'), 1000);
     assert.equal((JSON.parse(snapshot.data) as GameSnapshot).phase, 'question');
+    const replayed = JSON.parse(
+      (await within(nextEvent(events, 'question_open'), 1000)).data,
+    ) as QuestionOpenEvent;
+    assert.equal(replayed.index, 1);
+    assert.ok(Date.parse(replayed.reveal_at) > Date.now(), 'the countdown rides the replay');
     await assert.rejects(within(nextEvent(events, 'reveal'), 300));
 
     const refused = await createGame(appB, quizId);
     assert.equal(refused.statusCode, 409, 'INV-4 survives the restart too');
 
-    const started = await startGame(appB, created.host_token);
+    const started = await startGame(appB);
     assert.equal(started.statusCode, 409, 'the token persisted — the machine knows it started');
 
-    const step = await advance(appB, created.host_token);
+    const step = await advance(appB);
     assert.equal(step.statusCode, 200, 'the evening continues where it stopped');
     assert.equal(gameRow(dir).phase, 'reveal');
   } finally {
@@ -485,9 +617,9 @@ test('the live game survives a restart — a second app instance on the same SQL
 test('the host view carries the quiz content and the correct choice only once revealed (INV-3)', async () => {
   await withApp(async ({ app, dir }) => {
     const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
 
-    const lobby = (await app.inject({ method: 'GET', url: '/api/host/game' })).json() as {
+    const lobby = (await app.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies })).json() as {
       quiz: PreloadQuiz;
       players: RosterEvent['players'];
       correct_choice_id?: number;
@@ -502,9 +634,9 @@ test('the host view carries the quiz content and the correct choice only once re
     assert.equal(lobby.correct_choice_id, undefined);
     assert.deepEqual(lobby.players, []);
 
-    await startGame(app, created.host_token);
-    await advance(app, created.host_token);
-    const revealed = (await app.inject({ method: 'GET', url: '/api/host/game' })).json() as {
+    await startGame(app);
+    await advance(app);
+    const revealed = (await app.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies })).json() as {
       phase: string;
       correct_choice_id?: number;
       reveal_at: string | null;
@@ -523,7 +655,7 @@ test('scoring follows the exact speed formula on the frozen server clock (E03-RE
   const t0 = Date.now();
   await withServer(async ({ app, base, dir }) => {
     const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_B, 'Karim');
     // Anaïs never answers: with two of three seats filled the reveal must NOT
@@ -538,7 +670,7 @@ test('scoring follows the exact speed formula on the frozen server clock (E03-RE
       });
       const events = sseReader(stream.body!);
       await within(nextEvent(events, 'game'), 1000); // connect snapshot (lobby)
-      await startGame(app, created.host_token);
+      await startGame(app);
       await within(nextEvent(events, 'question_open'), 1000);
 
       // Léa taps the correct tile 1 s in: 500 + round(500 × 14 000 / 15 000) = 967.
@@ -598,11 +730,11 @@ function quizFirstQuestionId(dir: string): number {
 test('a duplicate answer is refused and the first stands (E03-REQ-08)', async () => {
   await withApp(async ({ app, dir }) => {
     const quizId = seedQuiz(dir, 1);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     // Two seats: one answered seat must not close the question (all-answered reveal).
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_B, 'Karim');
-    await startGame(app, created.host_token);
+    await startGame(app);
 
     const first = await answer(app, {
       player_uuid: UUID_A,
@@ -630,9 +762,9 @@ test('a late answer is refused with no row; the window end is the deadline (E03-
   t.mock.timers.enable({ apis: ['Date'] });
   await withApp(async ({ app, dir }) => {
     const quizId = seedQuiz(dir, 1);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     await join(app, UUID_A, 'Léa');
-    await startGame(app, created.host_token);
+    await startGame(app);
 
     t.mock.timers.tick(QUESTION_DURATION_MS + 1);
     const late = await answer(app, {
@@ -646,7 +778,7 @@ test('a late answer is refused with no row; the window end is the deadline (E03-
     assert.equal(answerRows(dir).length, 0, 'a miss writes no answer row');
 
     // Once the machine moved on, the question is simply no longer open.
-    await advance(app, created.host_token);
+    await advance(app);
     const closed = await answer(app, {
       player_uuid: UUID_A,
       question_id: quizFirstQuestionId(dir),
@@ -661,7 +793,7 @@ test('a late answer is refused with no row; the window end is the deadline (E03-
 test('the answer route is auth-free but identity-keyed and validates the choice (INV-3, INV-5)', async () => {
   await withApp(async ({ app, dir }) => {
     const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     await join(app, UUID_A, 'Léa');
 
     // Still in lobby — nothing to answer yet.
@@ -673,7 +805,7 @@ test('the answer route is auth-free but identity-keyed and validates the choice 
     assert.equal(early.statusCode, 409);
     assert.equal(early.json().error.code, 'INVALID_STATE');
 
-    await startGame(app, created.host_token);
+    await startGame(app);
     const questionId = quizFirstQuestionId(dir);
     const cases: { body: Record<string, unknown>; status: number; code: string }[] = [
       { body: { player_uuid: 'not-a-uuid', question_id: questionId, choice_id: 1 }, status: 400, code: 'INVALID_UUID' },
@@ -696,7 +828,7 @@ test('the answer route is auth-free but identity-keyed and validates the choice 
 test('the reveal fires by itself once every joined player has answered, with personal results (E03-REQ-11 rule, E03-REQ-12)', async () => {
   await withServer(async ({ app, base, dir }) => {
     const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_B, 'Karim');
 
@@ -705,7 +837,7 @@ test('the reveal fires by itself once every joined player has answered, with per
     try {
       const hostStream = await fetch(`${base}/api/stream?role=host`, {
         signal: controller.signal,
-        headers: { accept: 'text/event-stream' },
+        headers: hostHeaders,
       });
       const playerStream = await fetch(`${base}/api/stream?player=${UUID_B}`, {
         signal: controllerB.signal,
@@ -715,7 +847,7 @@ test('the reveal fires by itself once every joined player has answered, with per
       const playerEvents = sseReader(playerStream.body!);
       await within(nextEvent(hostEvents, 'game'), 1000);
       await within(nextEvent(playerEvents, 'game'), 1000);
-      await startGame(app, created.host_token);
+      await startGame(app);
       await within(nextEvent(hostEvents, 'question_open'), 1000);
       await within(nextEvent(playerEvents, 'question_open'), 1000);
 
@@ -767,7 +899,7 @@ test('the reveal fires by itself once every joined player has answered, with per
 test('the displayed rank counts correct answers only — « 1er = premier à avoir trouvé » (Hugo, 2026-12-07)', async () => {
   await withServer(async ({ app, base, dir }) => {
     const quizId = seedQuiz(dir, 1);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_B, 'Karim');
 
@@ -779,7 +911,7 @@ test('the displayed rank counts correct answers only — « 1er = premier à avo
       });
       const events = sseReader(stream.body!);
       await within(nextEvent(events, 'game'), 1000);
-      await startGame(app, created.host_token);
+      await startGame(app);
       await within(nextEvent(events, 'question_open'), 1000);
 
       // Léa taps a wrong choice first (arrival 1); Karim finds the answer
@@ -811,7 +943,7 @@ test('a missed question leaves no result and scores 0 — the honest path (E03-R
   t.mock.timers.enable({ apis: ['Date'] });
   await withServer(async ({ app, base, dir }) => {
     const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_B, 'Karim');
 
@@ -824,7 +956,7 @@ test('a missed question leaves no result and scores 0 — the honest path (E03-R
       });
       const events = sseReader(playerStream.body!);
       await within(nextEvent(events, 'game'), 1000);
-      await startGame(app, created.host_token);
+      await startGame(app);
       await within(nextEvent(events, 'question_open'), 1000);
 
       t.mock.timers.tick(1_000);
@@ -835,7 +967,7 @@ test('a missed question leaves no result and scores 0 — the honest path (E03-R
       });
 
       // One of two answered — the host advance (window-end fallback) reveals.
-      await advance(app, created.host_token);
+      await advance(app);
       const reveal = await within(nextEvent(events, 'reveal'), 1000);
       const data = JSON.parse(reveal.data) as RevealEvent;
       assert.equal('result' in data, false, 'no answer row — no personal result');
@@ -844,7 +976,7 @@ test('a missed question leaves no result and scores 0 — the honest path (E03-R
         { index: 1, correct_choice_id: correctChoiceAt(dir, 1) },
       );
 
-      await advance(app, created.host_token);
+      await advance(app);
       const standings = await within(nextEvent(events, 'standings'), 1000);
       assert.deepEqual(
         (JSON.parse(standings.data) as StandingsEvent).ranking.map((p) => ({ name: p.name, score: p.score })),
@@ -864,15 +996,16 @@ test('answers recorded before the reveal survive a restart and score right (E03-
   t.mock.timers.enable({ apis: ['Date'] });
   const dir = tempDir('quizz-livit-answers-restart-');
   const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   try {
     const quizId = seedQuiz(dir, 2);
-    const created = (await createGame(appA, quizId)).json() as { host_token: string };
+    await createGame(appA, quizId);
     await join(appA, UUID_A, 'Léa');
     await join(appA, UUID_B, 'Karim');
     // Anaïs stays silent: two of three answered must not trigger the reveal,
     // so the kill lands while the question is still open.
     await join(appA, UUID_C, 'Anaïs');
-    await startGame(appA, created.host_token);
+    await startGame(appA);
 
     t.mock.timers.tick(1_000);
     await answer(appA, { player_uuid: UUID_A, question_id: quizFirstQuestionId(dir), choice_id: correctChoiceAt(dir, 1) });
@@ -896,12 +1029,12 @@ test('answers recorded before the reveal survive a restart and score right (E03-
   // — the app process restarts on the same SQLite dir —
   const appB = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
   try {
-    // The host token persisted with the game row — the machine knows its host.
-    const step = await advance(appB, gameRow(dir).host_token);
+    // The session persisted with the database — the machine still takes its host.
+    const step = await advance(appB);
     assert.equal(step.statusCode, 200, 'the evening continues where it stopped');
     assert.equal(gameRow(dir).phase, 'reveal');
 
-    const view = (await appB.inject({ method: 'GET', url: '/api/host/game' })).json() as GameSnapshot;
+    const view = (await appB.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies })).json() as GameSnapshot;
     assert.deepEqual(
       view.scores.map((row) => ({ name: row.name, score: row.score })),
       [
@@ -922,8 +1055,9 @@ test('answers recorded before the reveal survive a restart and score right (E03-
 test('a restart mid-lobby keeps the roster and ready states (E03-REQ-18)', async () => {
   const dir = tempDir('quizz-livit-s3-lobby-');
   const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   const quizId = seedQuiz(dir, 2);
-  const created = (await createGame(appA, quizId)).json() as { host_token: string };
+  await createGame(appA, quizId);
   await join(appA, UUID_A, 'Léa');
   await join(appA, UUID_B, 'Karim');
   await appA.inject({ method: 'POST', url: '/api/players/me/ready', payload: { player_uuid: UUID_A } });
@@ -932,7 +1066,7 @@ test('a restart mid-lobby keeps the roster and ready states (E03-REQ-18)', async
   // — the app process restarts on the same data dir —
   const appB = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
   try {
-    const view = (await appB.inject({ method: 'GET', url: '/api/host/game' })).json() as {
+    const view = (await appB.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies })).json() as {
       status: string;
       players: { name: string; ready: boolean }[];
     };
@@ -976,29 +1110,25 @@ function quizAnswerKeys(dir: string): { questionIds: number[]; correctIds: numbe
   }
 }
 
-test('a past-due window reveals at once on restart, and reconnects resync onto the truth (E03-REQ-18/23/24)', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'] });
+test('a restart mid-question re-arms a full window — the question resumes from 0 (2026-12-08)', async () => {
   const dir = tempDir('quizz-livit-s3-restore-');
   const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   const quizId = seedQuiz(dir, 2);
-  const created = (await createGame(appA, quizId)).json() as { host_token: string };
+  await createGame(appA, quizId);
   await join(appA, UUID_A, 'Léa');
   await join(appA, UUID_B, 'Karim');
-  // Anaïs never answers: her seat is the drop-swallowed question — a miss.
+  // Anaïs never answers: her seat keeps the question open across the outage.
   await join(appA, UUID_C, 'Anaïs');
-  await startGame(appA, created.host_token);
-  t.mock.timers.tick(1_000);
+  await startGame(appA);
   await answer(appA, {
     player_uuid: UUID_A,
     question_id: quizFirstQuestionId(dir),
     choice_id: correctChoiceAt(dir, 1),
   });
-  // The outage outlasts the window: the question dies pending while "down".
-  t.mock.timers.tick(QUESTION_DURATION_MS + 1_000);
   await appA.close();
 
-  // — the process restarts on the same data dir: the reveal pushes itself
-  // at once, before any request reaches the app (E03-REQ-23) —
+  // — the process restarts on the same data dir: the window resumes from 0 —
   const appB = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
   await appB.listen({ port: 0, host: '127.0.0.1' });
   const addressB = appB.server.address();
@@ -1006,82 +1136,129 @@ test('a past-due window reveals at once on restart, and reconnects resync onto t
   const controllers: AbortController[] = [];
   try {
     const row = gameRow(dir);
-    assert.equal(row.phase, 'reveal', 'the past-due reveal fired on startup, no host action');
+    assert.equal(row.phase, 'question', 'the question survives — nothing is stuck');
     assert.equal(row.status, 'running');
-    assert.equal(row.current_question_id, quizFirstQuestionId(dir), 'the question state is intact');
+    const reArmedAt = Date.parse(row.question_reveal_at ?? '');
+    assert.ok(
+      Math.abs(reArmedAt - Date.now() - QUESTION_DURATION_MS) < 2_000,
+      'a full fresh window — everyone still answers on equal footing',
+    );
     assert.deepEqual(
       answerRows(dir).map((r) => ({ points: r.points, position: r.position })),
-      [{ points: 967, position: 1 }],
-      'the answers recorded before the kill are intact',
+      [{ points: 1_000, position: 1 }],
+      'the answer recorded before the kill is intact (full-window speed points)',
     );
 
-    const view = (await appB.inject({ method: 'GET', url: '/api/host/game' })).json() as {
+    // Léa's tap stands (one answer per seat); Karim answers inside the fresh
+    // window — the exact resume the evening needs after an outage.
+    const duplicate = await answer(appB, {
+      player_uuid: UUID_A,
+      question_id: quizFirstQuestionId(dir),
+      choice_id: correctChoiceAt(dir, 1),
+    });
+    assert.equal(duplicate.statusCode, 409);
+    assert.equal(duplicate.json().error.code, 'ALREADY_ANSWERED');
+    const karim = await answer(appB, {
+      player_uuid: UUID_B,
+      question_id: quizFirstQuestionId(dir),
+      choice_id: correctChoiceAt(dir, 1),
+    });
+    assert.equal(karim.statusCode, 200, 'the re-armed window accepts answers again');
+
+    // Reconnects resync: snapshot first, then the window replay that puts the
+    // phone's countdown back (2026-12-08).
+    const controller = new AbortController();
+    controllers.push(controller);
+    const stream = await fetch(`${baseB}/api/stream?player=${UUID_B}`, {
+      signal: controller.signal,
+      headers: { accept: 'text/event-stream' },
+    });
+    const events = sseReader(stream.body!);
+    const snapshot = await within(nextEvent(events, 'game'), 1000);
+    assert.equal((JSON.parse(snapshot.data) as GameSnapshot).phase, 'question');
+    const replayed = JSON.parse(
+      (await within(nextEvent(events, 'question_open'), 1000)).data,
+    ) as QuestionOpenEvent;
+    assert.deepEqual(
+      { index: replayed.index, reveal_at: replayed.reveal_at },
+      { index: 1, reveal_at: row.question_reveal_at },
+    );
+
+    // The evening continues: the host reveals — and the reveal replay still
+    // lands latecomers on the truth (E03-REQ-18/24).
+    const step = await advance(appB);
+    assert.equal(step.statusCode, 200);
+    const reveal = await within(nextEvent(events, 'reveal'), 1000);
+    assert.equal((JSON.parse(reveal.data) as RevealEvent).correct_choice_id, correctChoiceAt(dir, 1));
+
+    const anaisController = new AbortController();
+    controllers.push(anaisController);
+    const anaisStream = await fetch(`${baseB}/api/stream?player=${UUID_C}`, {
+      signal: anaisController.signal,
+      headers: { accept: 'text/event-stream' },
+    });
+    const anais = sseReader(anaisStream.body!);
+    await within(nextEvent(anais, 'game'), 1000);
+    const late = await within(nextEvent(anais, 'reveal'), 1000);
+    assert.equal('result' in (JSON.parse(late.data) as RevealEvent), false, 'Pas de réponse — 0 pt');
+  } finally {
+    for (const controller of controllers) controller.abort();
+    await appB.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a restart with every seat answered reveals at once — no dead window re-projected (2026-12-08)', async () => {
+  const dir = tempDir('quizz-livit-s3-all-answered-');
+  const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
+  const quizId = seedQuiz(dir, 1);
+  await createGame(appA, quizId);
+  await join(appA, UUID_A, 'Léa');
+  await join(appA, UUID_B, 'Karim');
+  await startGame(appA);
+  await appA.close();
+
+  // Every seat answered, written directly: the route would have revealed by
+  // itself (all-answered rule) — the kill lands before any client reacts.
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    const gameId = (db.prepare('SELECT id FROM game ORDER BY id DESC LIMIT 1').get() as { id: number }).id;
+    const questionId = quizFirstQuestionId(dir);
+    const correct = correctChoiceAt(dir, 1);
+    const now = new Date().toISOString();
+    const seats = db
+      .prepare('SELECT id FROM participant WHERE game_id = ? ORDER BY id')
+      .all(gameId) as { id: number }[];
+    for (const [i, seat] of seats.entries()) {
+      db.prepare(
+        `INSERT INTO answer (game_id, question_id, participant_id, choice_id, answered_at, remaining_ms, points, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(gameId, questionId, seat.id, correct, now, 10_000, 833, i + 1);
+    }
+  } finally {
+    db.close();
+  }
+
+  const appB = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  try {
+    assert.equal(gameRow(dir).phase, 'reveal', 'the boot revealed the dead question at once');
+    const view = (await appB.inject({ method: 'GET', url: '/api/host/game', cookies: hostCookies })).json() as {
       phase: string;
       correct_choice_id?: number;
       scores: { name: string; score: number }[];
     };
     assert.equal(view.phase, 'reveal');
     assert.equal(view.correct_choice_id, correctChoiceAt(dir, 1), 'INV-3 — revealed to the host view');
-
-    // Every (re)connect lands on the current truth: snapshot first, then the
-    // reveal replay — personalized for a player, aggregate for the host.
-    const openStream = async (query: string): Promise<{ events: ReturnType<typeof sseReader>; stop: () => void }> => {
-      const controller = new AbortController();
-      controllers.push(controller);
-      const stream = await fetch(`${baseB}/api/stream?${query}`, {
-        signal: controller.signal,
-        headers: { accept: 'text/event-stream' },
-      });
-      return { events: sseReader(stream.body!), stop: () => controller.abort() };
-    };
-
-    const karim = await openStream(`player=${UUID_B}`);
-    const karimSnapshot = await within(nextEvent(karim.events, 'game'), 1000);
-    assert.equal((JSON.parse(karimSnapshot.data) as GameSnapshot).phase, 'reveal');
-    const karimReplay = JSON.parse((await within(nextEvent(karim.events, 'reveal'), 1000)).data) as RevealEvent;
-    assert.equal(karimReplay.correct_choice_id, correctChoiceAt(dir, 1));
-    assert.equal('result' in karimReplay, false, 'no answer row — « Pas de réponse — 0 pt »');
-
-    const lea = await openStream(`player=${UUID_A}`);
-    await within(nextEvent(lea.events, 'game'), 1000);
-    const leaReplay = JSON.parse((await within(nextEvent(lea.events, 'reveal'), 1000)).data) as RevealEvent;
-    assert.deepEqual(leaReplay.result, {
-      choice_id: correctChoiceAt(dir, 1),
-      correct: true,
-      points: 967,
-      position: 1,
-    }, 'her score and arrival position are exactly what she earned before the drop');
-
-    const host = await openStream('role=host');
-    await within(nextEvent(host.events, 'game'), 1000);
-    const hostReplay = JSON.parse((await within(nextEvent(host.events, 'reveal'), 1000)).data) as RevealEvent;
-    assert.equal('result' in hostReplay, false, 'the host connection gets the aggregate');
-
-    // The evening continues: advance → standings. While the standings are up,
-    // a phone connecting then still lands on the reveal (its between-questions
-    // view); a second host tab does NOT — it is already past the reveal.
-    const step = await advance(appB, created.host_token);
-    assert.equal(step.statusCode, 200);
-    await within(nextEvent(host.events, 'standings'), 1000);
-
-    const anais = await openStream(`player=${UUID_C}`);
-    const anaisSnapshot = await within(nextEvent(anais.events, 'game'), 1000);
-    assert.equal((JSON.parse(anaisSnapshot.data) as GameSnapshot).phase, 'standings');
-    const anaisReplay = JSON.parse((await within(nextEvent(anais.events, 'reveal'), 1000)).data) as RevealEvent;
-    assert.equal('result' in anaisReplay, false);
-
-    const host2 = await openStream('role=host');
-    const host2Snapshot = await within(nextEvent(host2.events, 'game'), 1000);
-    assert.equal((JSON.parse(host2Snapshot.data) as GameSnapshot).phase, 'standings');
-    await assert.rejects(within(nextEvent(host2.events, 'reveal'), 300), 'no replay for the host during standings');
-
-    const next = await advance(appB, created.host_token);
-    assert.equal(next.statusCode, 200, 'the machine takes the next step after the restore');
-    const open = await within(nextEvent(host.events, 'question_open'), 1000);
-    assert.equal((JSON.parse(open.data) as QuestionOpenEvent).index, 2);
-    assert.equal(gameRow(dir).phase, 'question');
+    assert.deepEqual(
+      view.scores.map((s) => ({ name: s.name, score: s.score })),
+      [
+        { name: 'Léa', score: 833 },
+        { name: 'Karim', score: 833 },
+      ],
+      'the persisted answers scored',
+    );
   } finally {
-    for (const controller of controllers) controller.abort();
     await appB.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1092,6 +1269,7 @@ test('40 concurrent clients play a full quiz with only answer and advance traffi
   const QUESTIONS = 40;
   const dir = tempDir('quizz-livit-s3-rehearsal-');
   const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   await app.listen({ port: 0, host: '127.0.0.1' });
   const address = app.server.address();
   const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
@@ -1105,7 +1283,7 @@ test('40 concurrent clients play a full quiz with only answer and advance traffi
   const controllers: AbortController[] = [];
   try {
     const quizId = seedQuiz(dir, QUESTIONS);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     const uuids = Array.from({ length: PLAYERS }, () => randomUUID());
     for (const [i, uuid] of uuids.entries()) await join(app, uuid, `Joueur ${i + 1}`);
     const { questionIds, correctIds } = quizAnswerKeys(dir);
@@ -1125,7 +1303,7 @@ test('40 concurrent clients play a full quiz with only answer and advance traffi
     for (const stream of streams) assert.equal(stream.status, 200);
     const events = sseReader(streams[0].body!);
     await within(nextEvent(events, 'game'), 1000); // connect snapshot (lobby)
-    assert.equal((await startGame(app, created.host_token)).statusCode, 200, 'question 1 opens');
+    assert.equal((await startGame(app)).statusCode, 200, 'question 1 opens');
 
     const answerPost = (uuid: string, questionId: number, choiceId: number) =>
       fetch(`${base}/api/answers`, {
@@ -1136,8 +1314,7 @@ test('40 concurrent clients play a full quiz with only answer and advance traffi
     const advancePost = () =>
       fetch(`${base}/api/host/game/advance`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ host_token: created.host_token }),
+        headers: { cookie: `sid=${SESSION_SID}` },
       });
 
     const quizStart = Date.now();

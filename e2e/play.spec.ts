@@ -10,7 +10,6 @@ import { TINY_PNG, endGame, loginAdmin, seedQuiz } from './helpers';
 let api: APIRequestContext;
 let playerContext: BrowserContext;
 let player: Page;
-let hostToken = '';
 let playerUuid = '';
 const contexts: BrowserContext[] = [];
 
@@ -29,7 +28,7 @@ test.beforeAll(async ({ browser }) => {
 // next file's streams don't starve.
 test.afterAll(async () => {
   // Leave no open game behind — the next file (and a rerun) starts clean.
-  if (hostToken) await endGame(api, hostToken); // while `api` is still open
+  await endGame(api); // while `api` is still open
   await Promise.all(contexts.map((context) => context.close()));
 });
 
@@ -44,8 +43,7 @@ test('rejoindre en une passe — uuid en localStorage, badge Prêt après le pr�
     { text: 'Q1 lobby', choices: ['A', 'B', 'C', 'D'], correct: 0, photo: TINY_PNG },
     { text: 'Q2 lobby', choices: ['A', 'B', 'C', 'D'], correct: 1 },
   ]);
-  const created = await api.post('/api/host/game', { data: { quiz_id: quizId } });
-  hostToken = ((await created.json()) as { host_token: string }).host_token;
+  await api.post('/api/host/game', { data: { quiz_id: quizId } });
 
   // Delay the ready report so the honest « En attente… » state is observable.
   await playerContext.route('**/api/players/me/ready', async (route) => {

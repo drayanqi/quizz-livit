@@ -13,6 +13,10 @@ const UUID_B = '6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b';
 const UUID_C = '08994f26-5b4a-4b9d-8a92-3a9c4f6b7c21';
 const UUID_D = 'c9bf9e57-1685-4c89-bafb-ff5af830be8a'; // well-formed, never joins
 
+// The admin session the host calls ride (2026-12-08: the admin is the host).
+const SESSION_SID = 'test-session';
+const hostCookies = { sid: SESSION_SID };
+
 interface Ctx {
   app: Awaited<ReturnType<typeof buildApp>>;
   dir: string;
@@ -20,14 +24,32 @@ interface Ctx {
 
 const tempDir = (prefix: string): string => mkdtempSync(joinPath(tmpdir(), prefix));
 
+/** One admin session row — direct INSERT: the login throttle caps at 10/min. */
+function seedSession(dir: string): void {
+  const db = new Database(joinPath(dir, 'quizz.db'));
+  try {
+    db.prepare('INSERT INTO session (sid, created_at) VALUES (?, ?)').run(
+      SESSION_SID,
+      new Date().toISOString(),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 const createGame = (app: Ctx['app'], quizId: number) =>
-  app.inject({ method: 'POST', url: '/api/host/game', payload: { quiz_id: quizId } });
+  app.inject({
+    method: 'POST',
+    url: '/api/host/game',
+    payload: { quiz_id: quizId },
+    cookies: hostCookies,
+  });
 
-const startGame = (app: Ctx['app'], hostToken: string) =>
-  app.inject({ method: 'POST', url: '/api/host/game/start', payload: { host_token: hostToken } });
+const startGame = (app: Ctx['app']) =>
+  app.inject({ method: 'POST', url: '/api/host/game/start', cookies: hostCookies });
 
-const advance = (app: Ctx['app'], hostToken: string) =>
-  app.inject({ method: 'POST', url: '/api/host/game/advance', payload: { host_token: hostToken } });
+const advance = (app: Ctx['app']) =>
+  app.inject({ method: 'POST', url: '/api/host/game/advance', cookies: hostCookies });
 
 const join = (app: Ctx['app'], uuid: string, name: string) =>
   app.inject({
@@ -78,6 +100,7 @@ async function withServer(
 ): Promise<void> {
   const dir = tempDir('quizz-livit-recap-sse-');
   const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   await app.listen({ port: 0, host: '127.0.0.1' });
   const address = app.server.address();
   const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
@@ -209,14 +232,13 @@ function gameRow(dir: string) {
   try {
     return db
       .prepare(
-        `SELECT id, quiz_id, status, host_token, phase, current_question_id,
+        `SELECT id, quiz_id, status, phase, current_question_id,
                 question_opened_at, question_reveal_at FROM game ORDER BY id DESC LIMIT 1`,
       )
       .get() as {
       id: number;
       quiz_id: number;
       status: string;
-      host_token: string;
       phase: string;
       current_question_id: number | null;
       question_opened_at: string | null;
@@ -291,14 +313,15 @@ test('the recap replays the played game question by question, read-only and rest
   t.mock.timers.enable({ apis: ['Date'] });
   const dir = tempDir('quizz-livit-recap-');
   const appA = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   let beforeRestart: RecapPayload | undefined;
   try {
     const { quizId, questionIds, correctIds, wrongIds } = seedQuiz(dir);
-    const created = (await createGame(appA, quizId)).json() as { host_token: string };
+    await createGame(appA, quizId);
     await join(appA, UUID_A, 'Léa');
     await join(appA, UUID_B, 'Karim');
     await join(appA, UUID_C, 'Anaïs');
-    assert.equal((await startGame(appA, created.host_token)).statusCode, 200);
+    assert.equal((await startGame(appA)).statusCode, 200);
 
     // Q1 — Léa correct 1 s in: 500 + round(500 × 14 000 / 15 000) = 967, 1st.
     t.mock.timers.tick(1_000);
@@ -329,8 +352,8 @@ test('the recap replays the played game question by question, read-only and rest
       })).statusCode,
       200,
     );
-    await advance(appA, created.host_token); // reveal → standings
-    await advance(appA, created.host_token); // standings → question 2 opens
+    await advance(appA); // reveal → standings
+    await advance(appA); // standings → question 2 opens
 
     // Mid-game fetch — question 2 has no answer yet and question 3 was never
     // opened: both honestly show as missed (no game-status gate).
@@ -372,13 +395,13 @@ test('the recap replays the played game question by question, read-only and rest
       })).statusCode,
       200,
     );
-    await advance(appA, created.host_token); // reveal
-    await advance(appA, created.host_token); // standings
-    await advance(appA, created.host_token); // question 3 opens
+    await advance(appA); // reveal
+    await advance(appA); // standings
+    await advance(appA); // question 3 opens
     // Q3 — nobody answers: three advances walk reveal → standings → podium.
-    await advance(appA, created.host_token);
-    await advance(appA, created.host_token);
-    await advance(appA, created.host_token);
+    await advance(appA);
+    await advance(appA);
+    await advance(appA);
 
     // Final scores: Karim 533 + 967 = 1 500, Léa 967 + 0 = 967, Anaïs 0.
     const recorded = { answers: answerRows(dir), game: gameRow(dir) };
@@ -468,11 +491,11 @@ test('a phone reconnecting after the podium resyncs its rank; strangers get no r
       'Quiz de la soirée',
       'La seule question',
     );
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_B, 'Karim');
     await join(app, UUID_C, 'Anaïs');
-    assert.equal((await startGame(app, created.host_token)).statusCode, 200);
+    assert.equal((await startGame(app)).statusCode, 200);
 
     // Léa correct 1 s in (967, 1st); 14 s in Karim correct (533, 2nd) and
     // Anaïs wrong (0, 3rd) — the full room answered, the reveal fires alone.
@@ -493,8 +516,8 @@ test('a phone reconnecting after the podium resyncs its rank; strangers get no r
         .statusCode,
       200,
     );
-    await advance(app, created.host_token); // reveal → standings
-    await advance(app, created.host_token); // standings → podium (last standings)
+    await advance(app); // reveal → standings
+    await advance(app); // standings → podium (last standings)
 
     // Nobody was connected during the push — the reload premise. Fresh
     // connections now, one per phone, each asserting the contract's ordering:
@@ -552,7 +575,7 @@ test('a phone reconnecting after the podium resyncs its rank; strangers get no r
       controllers.push(hostController);
       const host = await fetch(`${base}/api/stream?role=host`, {
         signal: hostController.signal,
-        headers: { accept: 'text/event-stream' },
+        headers: { accept: 'text/event-stream', cookie: `sid=${SESSION_SID}` },
       });
       const hostEvents = sseReader(host.body!);
       assert.equal((await within(hostEvents.next(), 1000)).event, 'game');
@@ -574,9 +597,9 @@ test('the recap follows the latest played game, rank equal to its podium push (E
   await withServer(async ({ app, base, dir }) => {
     // Game 1 — Léa alone, correct: rank 1, 967 pts.
     const first = seedOneQuestionQuiz(dir, 'Quiz uno', 'La question du premier quiz');
-    const created1 = (await createGame(app, first.quizId)).json() as { host_token: string };
+    await createGame(app, first.quizId);
     await join(app, UUID_A, 'Léa');
-    assert.equal((await startGame(app, created1.host_token)).statusCode, 200);
+    assert.equal((await startGame(app)).statusCode, 200);
     t.mock.timers.tick(1_000);
     assert.equal(
       (await answer(app, {
@@ -586,8 +609,8 @@ test('the recap follows the latest played game, rank equal to its podium push (E
       })).statusCode,
       200,
     );
-    await advance(app, created1.host_token); // reveal → standings
-    await advance(app, created1.host_token); // standings → podium
+    await advance(app); // reveal → standings
+    await advance(app); // standings → podium
 
     const game1 = await recap(app, UUID_A);
     assert.equal(game1.statusCode, 200);
@@ -614,14 +637,14 @@ test('the recap follows the latest played game, rank equal to its podium push (E
     // Game 2 — same uuid re-joins with Anaïs; Léa is wrong and slow, Anaïs
     // correct: Anaïs 1st (933), Léa 2nd. INV-4 allows it: game 1 has ended.
     const second = seedOneQuestionQuiz(dir, 'Quiz deux', 'La question du second quiz');
-    const created2 = (await createGame(app, second.quizId)).json() as { host_token: string };
+    await createGame(app, second.quizId);
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_C, 'Anaïs');
 
     // Léa's stream rides the whole end of game 2 to catch the live push.
     const controller = new AbortController();
     try {
-      assert.equal((await startGame(app, created2.host_token)).statusCode, 200);
+      assert.equal((await startGame(app)).statusCode, 200);
       const stream = await fetch(`${base}/api/stream?player=${UUID_A}`, {
         signal: controller.signal,
         headers: { accept: 'text/event-stream' },
@@ -645,8 +668,8 @@ test('the recap follows the latest played game, rank equal to its podium push (E
         })).statusCode,
         200,
       );
-      await advance(app, created2.host_token); // reveal → standings
-      await advance(app, created2.host_token); // standings → podium
+      await advance(app); // reveal → standings
+      await advance(app); // standings → podium
       const livePodium = JSON.parse((await within(nextEvent(events, 'podium'), 1000)).data) as PodiumEvent;
       assert.deepEqual(livePodium.you, { rank: 2 }, 'the live push carries Léa’s new rank');
 
@@ -699,12 +722,13 @@ test('the recap follows the latest played game, rank equal to its podium push (E
 test('the recap rank counts correct answers only — « 1er = premier à avoir trouvé » (Hugo, 2026-12-07)', async () => {
   const dir = tempDir('quizz-livit-recap-rank-');
   const app = await buildApp({ dataDir: dir, adminPassword: PASSWORD, webDist: null });
+  seedSession(dir);
   try {
     const { quizId, questionIds, correctIds, wrongIds } = seedQuiz(dir);
-    const created = (await createGame(app, quizId)).json() as { host_token: string };
+    await createGame(app, quizId);
     await join(app, UUID_A, 'Léa');
     await join(app, UUID_B, 'Karim');
-    assert.equal((await startGame(app, created.host_token)).statusCode, 200);
+    assert.equal((await startGame(app)).statusCode, 200);
 
     // Léa taps a wrong choice first (arrival 1); Karim finds the answer second
     // (arrival 2): his displayed rank is « 1er » — the count is over correct

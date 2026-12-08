@@ -57,7 +57,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const hub = createStreamHub(db);
   // Player join/lobby routes (E02) — unauthenticated by design (INV-5).
   await app.register(joinRoutes, { db, hub });
-  // Live game routes (E03) — host token on the mutating calls (E03-REQ-19).
+  // Live game routes (E03) — the admin session gates every host call (2026-12-08).
   await app.register(liveRoutes, { db, hub });
   // Recap read path (E04) — derivation only from recorded answers, no writes.
   await app.register(recapRoutes, { db });

@@ -23,6 +23,13 @@ export interface AdminOptions {
 }
 
 /**
+ * The one session check — shared with the host routes (live.ts) and the host
+ * stream (join.ts): since 2026-12-08 the admin is the only host (Hugo).
+ */
+export const sessionValid = (db: Database, sid: string | undefined): boolean =>
+  sid !== undefined && db.prepare('SELECT 1 FROM session WHERE sid = ?').get(sid) !== undefined;
+
+/**
  * Admin module (E01): shared-password gate + quiz endpoints of this story.
  * Encapsulated as a plugin so the auth preHandler guards only these routes —
  * media and future player routes stay open (epic boundary).
@@ -41,9 +48,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminOptions): Pro
     // The logs hatch is deliberately public: pulling it mid-evening must not
     // need a login dance, and it leaks nothing but the ring buffer.
     if ((req.method === 'GET' || req.method === 'DELETE') && req.url === '/admin/logs') return;
-    const sid = req.cookies.sid;
-    const valid = sid && db.prepare('SELECT 1 FROM session WHERE sid = ?').get(sid);
-    if (!valid) {
+    if (!sessionValid(db, req.cookies.sid)) {
       await reply.code(401).send({
         error: { code: 'UNAUTHORIZED', message: 'Connecte-toi pour accéder à cet espace.' },
       });

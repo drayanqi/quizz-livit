@@ -6,7 +6,7 @@
 id = 1
 type = "story"
 title = "Lancer et dérouler la soirée"
-description = "The host opens /host, picks the quiz, shows the giant QR and the roster filling live, starts past stragglers behind the warning, then drives question → reveal → standings → next question → podium with Space/→. The projected screen shows photo-or-logo, the 15 s timer, standings and podium; phones render what the stream pushes. This story owns the game state machine, the SSE game vocabulary and the host endpoints (game, start, advance + host token). One game at a time (INV-4)."
+description = "The host opens /host, picks the quiz, shows the giant QR and the roster filling live, starts past stragglers behind the warning, then drives question → reveal → standings → next question → podium with Space/→. The projected screen shows photo-or-logo, the 15 s timer, standings and podium; phones render what the stream pushes. This story owns the game state machine, the SSE game vocabulary and the host endpoints (game, start, advance, stop — admin session). One game at a time (INV-4)."
 verify = "A second game is refused while one waits or runs; starting with stragglers warns with the count and still starts; the question opens on stage and on every phone with zero per-question fetches; at 15 s the reveal flows by itself; Space chains reveal → standings → next question → podium; host calls without the token are refused."
 covers = ["E03-REQ-01", "E03-REQ-02", "E03-REQ-03", "E03-REQ-04", "E03-REQ-05", "E03-REQ-06", "E03-REQ-11", "E03-REQ-14", "E03-REQ-15", "E03-REQ-16", "E03-REQ-19", "E03-REQ-20", "E03-REQ-21", "E03-REQ-22"]
 okrs = ["OKR-1"]

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { avatarUrl } from '../shared/types.ts';
 import type {
   GameSnapshot,
-  HostGameCreated,
   HostGameView,
   HostQuizOption,
   PodiumEvent,
@@ -12,13 +11,8 @@ import type {
   StandingsEvent,
 } from '../shared/types.ts';
 import { api } from './api.ts';
+import { Gate } from './Gate.tsx';
 import { LivitLogo } from './LivitLogo.tsx';
-
-// The host token is issued once at game creation and kept in this tab's
-// session storage: a reload keeps the command, a second tab — or a player
-// watching /host — has none and stays read-only (E03-REQ-19). Exported for
-// the admin quiz list, whose « Jouer » hands this tab the command directly.
-export const TOKEN_KEY = 'livit:host-token';
 
 // Answer tiles pair color with a shape so color never carries meaning alone.
 const SHAPES = ['◆', '●', '▲', '■'];
@@ -29,20 +23,30 @@ const points = (score: number): string => `${score} pt${score > 1 ? 's' : ''}`;
  * The projected host surface (E03): setup (quiz, giant QR, live roster),
  * then the machine question → reveal → standings → podium, driven by
  * Space/→/click. Everything else rides the shared SSE stream — the host
- * screen never polls and never re-fetches per question (INV-2).
+ * screen never polls and never re-fetches per question (INV-2). The admin
+ * session is the host credential (2026-12-08): a 401 shows the gate, and the
+ * admin alone can stop the running game (E03-REQ-24).
  */
 export function HostApp(): ReactNode {
   const [view, setView] = useState<HostGameView | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY));
+  const [authed, setAuthed] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     try {
       setView(await api<HostGameView>('/api/host/game'));
+      setAuthed(true);
     } catch (err) {
-      if ((err as { code?: string }).code !== 'NO_GAME') {
+      const code = (err as { code?: string }).code;
+      if (code === 'UNAUTHORIZED') {
+        setView(null);
+        setAuthed(false);
+        return;
+      }
+      setAuthed(true);
+      if (code !== 'NO_GAME') {
         setError(err instanceof Error ? err.message : 'Erreur inattendue.');
       }
     } finally {
@@ -54,12 +58,8 @@ export function HostApp(): ReactNode {
     void load();
   }, [load]);
 
-  const refresh = useCallback(async () => {
-    setToken(sessionStorage.getItem(TOKEN_KEY));
-    await load();
-  }, [load]);
-
   useEffect(() => {
+    if (!authed) return;
     // A non-200 response (deploy restart → 502) fails an EventSource for good:
     // the spec stops the retry. Rebuild the stream after 3 s — the connect
     // replay (game snapshot → load) reconciles whatever was missed while down.
@@ -117,20 +117,16 @@ export function HostApp(): ReactNode {
       clearTimeout(revive);
       source?.close();
     };
-  }, [load]);
+  }, [authed, load]);
 
   const advance = useCallback(async () => {
-    if (!token) return;
     setError(null);
     try {
-      await api('/api/host/game/advance', {
-        method: 'POST',
-        body: JSON.stringify({ host_token: token }),
-      });
+      await api('/api/host/game/advance', { method: 'POST' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur inattendue.');
     }
-  }, [token]);
+  }, []);
 
   // E03-REQ-15 — Space / → chain the machine; holding a key must not skip steps.
   useEffect(() => {
@@ -152,33 +148,41 @@ export function HostApp(): ReactNode {
     view?.phase === 'question' && view.reveal_at ? Date.parse(view.reveal_at) - now : null;
 
   // EXPERIENCE — at 0 the host screen auto-flows to reveal: one trigger per
-  // question, and only from the tab that holds the token.
+  // question, and only from the tab that holds the session.
   const autoAdvanced = useRef<number | null>(null);
   useEffect(() => {
     if (
       remainingMs !== null &&
       remainingMs <= 0 &&
-      token &&
       view?.question_index != null &&
       autoAdvanced.current !== view.question_index
     ) {
       autoAdvanced.current = view.question_index;
       void advance();
     }
-  }, [remainingMs, token, view?.question_index, advance]);
+  }, [remainingMs, view?.question_index, advance]);
 
   const start = useCallback(async () => {
-    if (!token) return;
     setError(null);
     try {
-      await api('/api/host/game/start', {
-        method: 'POST',
-        body: JSON.stringify({ host_token: token }),
-      });
+      await api('/api/host/game/start', { method: 'POST' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur inattendue.');
     }
-  }, [token]);
+  }, []);
+
+  // E03-REQ-24 — the admin cuts the game short; the podium push lands every
+  // phone on its end screen and reopens game creation (INV-4).
+  const [confirmStop, setConfirmStop] = useState(false);
+  const stopGame = useCallback(async () => {
+    setConfirmStop(false);
+    setError(null);
+    try {
+      await api('/api/host/game/stop', { method: 'POST' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur inattendue.');
+    }
+  }, []);
 
   if (!loaded) {
     return (
@@ -188,15 +192,20 @@ export function HostApp(): ReactNode {
       </main>
     );
   }
+  if (!authed) {
+    return (
+      <Gate
+        onAuthed={() => {
+          setAuthed(true);
+          void load();
+        }}
+      />
+    );
+  }
   if (!view) {
     return (
       <main className="page host">
-        <SetupPick
-          onPicked={async (created) => {
-            sessionStorage.setItem(TOKEN_KEY, created.host_token);
-            await refresh();
-          }}
-        />
+        <SetupPick onPicked={() => void load()} />
         {error && (
           <p className="error" role="alert">
             {error}
@@ -218,18 +227,30 @@ export function HostApp(): ReactNode {
       {view.phase === 'podium' && <PodiumStage view={view} onNewGame={() => setView(null)} />}
       {view.status === 'running' && <RosterStrip players={view.players} />}
       <footer className="advance-bar">
-        {(!token || view.status === 'running') && (
-          <p className={`advance-hint${token ? '' : ' readonly'}`}>
-            {token
-              ? 'Espace ou → pour enchaîner'
-              : 'Mode observation — cet écran ne commande pas la partie'}
-          </p>
+        {view.status === 'running' && (
+          <>
+            <p className="advance-hint">Espace ou → pour enchaîner</p>
+            <button type="button" className="advance" onClick={() => void advance()}>
+              Enchaîner
+            </button>
+          </>
         )}
-        {token && view.status === 'running' && (
-          <button type="button" className="advance" onClick={() => void advance()}>
-            Enchaîner
-          </button>
-        )}
+        {view.status !== 'ended' &&
+          (confirmStop ? (
+            <span className="row">
+              <span className="advance-hint">Arrêter la partie ?</span>
+              <button type="button" className="danger" onClick={() => void stopGame()}>
+                Arrêter
+              </button>
+              <button type="button" onClick={() => setConfirmStop(false)}>
+                Annuler
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="danger" onClick={() => setConfirmStop(true)}>
+              Arrêter la partie
+            </button>
+          ))}
         <p className="credit">Avatars : Fun Emoji par Davis Uche — CC BY 4.0</p>
       </footer>
       {error && (
@@ -241,29 +262,39 @@ export function HostApp(): ReactNode {
   );
 }
 
-/** The setup picker (E03-REQ-01): one quiz tap creates the game and issues the token. */
-function SetupPick({ onPicked }: { onPicked: (created: HostGameCreated) => Promise<void> }): ReactNode {
+/** The setup picker (E03-REQ-01): one quiz tap creates the game for the evening. */
+function SetupPick({ onPicked }: { onPicked: () => void }): ReactNode {
   const [quizzes, setQuizzes] = useState<HostQuizOption[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadQuizzes = useCallback(() => {
+    setError(null);
     api<HostQuizOption[]>('/api/host/quizzes')
       .then(setQuizzes)
       .catch((err) => setError(err instanceof Error ? err.message : 'Erreur inattendue.'));
   }, []);
 
+  useEffect(() => {
+    loadQuizzes();
+  }, [loadQuizzes]);
+
   const pick = async (quiz: HostQuizOption) => {
     setBusy(true);
     setError(null);
     try {
-      onPicked(
-        await api<HostGameCreated>('/api/host/game', {
-          method: 'POST',
-          body: JSON.stringify({ quiz_id: quiz.id }),
-        }),
-      );
+      await api('/api/host/game', {
+        method: 'POST',
+        body: JSON.stringify({ quiz_id: quiz.id }),
+      });
+      onPicked();
     } catch (err) {
+      if ((err as { code?: string }).code === 'GAME_ALREADY_OPEN') {
+        // No dead-end (2026-12-08): the game already runs — show it, however
+        // this tab got here (a restart's 502, a second laptop, a stale picker).
+        onPicked();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Erreur inattendue.');
     } finally {
       setBusy(false);
@@ -275,9 +306,16 @@ function SetupPick({ onPicked }: { onPicked: (created: HostGameCreated) => Promi
       <h1 className="wordmark">LIVIT</h1>
       <p className="tagline">Choisis le quiz de la soirée</p>
       {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
+        <>
+          <p className="error" role="alert">
+            {error}
+          </p>
+          {quizzes === null && (
+            <button type="button" className="primary" onClick={loadQuizzes}>
+              Réessayer
+            </button>
+          )}
+        </>
       )}
       <ul className="quiz-list">
         {(quizzes ?? []).map((quiz) => (
