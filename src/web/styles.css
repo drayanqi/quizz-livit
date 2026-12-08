@@ -625,6 +625,8 @@ button.danger {
 
 .play-photo {
   min-height: 180px;
+  /* Air between the photo and the question title (Hugo, 2026-12-08). */
+  margin-bottom: 10px;
 }
 
 .play-photo img,
