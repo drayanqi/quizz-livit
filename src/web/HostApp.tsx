@@ -462,7 +462,9 @@ function QuestionStage({
         <p className="live-counter">
           Question {view.question_index} / {view.quiz.questions.length}
         </p>
-        <h2 className="live-question">{question.text}</h2>
+        <h2 className={`live-question${question.text.length > 25 ? ' long' : ''}`}>
+          {question.text}
+        </h2>
         <div className="tiles live-tiles">
           {question.choices.map((choice, i) => (
             <div

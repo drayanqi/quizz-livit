@@ -561,7 +561,9 @@ function LiveQuestion({
       <div className="photo-frame play-photo">
         {question.photo_url ? <img src={question.photo_url} alt="" /> : <LivitLogo />}
       </div>
-      <p className="q-display live-question">{question.text}</p>
+      <p className={`q-display live-question${question.text.length > 25 ? ' long' : ''}`}>
+        {question.text}
+      </p>
       <div className="tiles play-tiles">
         {question.choices.map((choice, i) => {
           const isLocked = live.locked === choice.id;

@@ -928,6 +928,12 @@ button.big {
   margin: 0 0 32px;
 }
 
+/* Hugo, 2026-12-08 — past 25 characters a question shrinks by 1.5: the stage
+   typography would otherwise eat a small screen (and scroll it). */
+.live-question.long {
+  font-size: calc(clamp(48px, 7vw, 96px) / 1.5);
+}
+
 .live-tiles .tile {
   font-size: 40px;
   font-weight: 800;
